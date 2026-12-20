@@ -1,1979 +1,1334 @@
-/* Muse 无限画布 —— 画布核心
-* 依赖（同目录另外两个文件，普通 script 加载，file:// 可开）：
-* window.Executors = { list:[{id,name}], run(task)=>Promise<{status,note,outputs}>}
-* window.DirectorStage = { open(node,{onExport})}
-* 两者未加载时本文件有兜底提示 / 本地演示，不白屏。
-*/
+/* Muse 空间画布 —— 核心应用 v2（1:1 对齐 Figma W01–W12 & M01–M10）
+ * 架构：项目空间 → 跨集共享素材库（含尾帧复用）→ 分集 2D 无限画布 → 3D 导演台（4档中性素体）
+ * 零外部依赖，file:// 与 node server.mjs 均可用；数据持久化 localStorage（自动兼容迁移 v1）。
+ */
 (function () {
-'use strict';
+  'use strict';
 
-/* ================= 常量 ================= */
-var STORAGE_KEY = 'muse-infinite-canvas-v1';
+  var STORAGE_KEY = 'muse-infinite-canvas-v2';
+  var LEGACY_KEY = 'muse-infinite-canvas-v1';
 
-var NODE_TYPES = {
-text: { name: '文本', desc: '文案 / 口播稿 / 创意', w: 340, h: 240, icon: 'text'},
-image: { name: '图片', desc: '生成或改一张图', w: 340, h: 240, icon: 'image'},
-video: { name: '视频', desc: '首尾帧 / 参考生成视频', w: 420, h: 236, icon: 'video'},
-audio: { name: '音频', desc: '配音 / 音乐 / 音效', w: 340, h: 120, icon: 'audio'},
-script: { name: '脚本', desc: '分镜脚本 / 拍摄脚本', w: 340, h: 240, icon: 'script'},
-upload: { name: '上传', desc: '上传图片 / 视频 / 音频', w: 340, h: 240, icon: 'upload'},
-director: { name: '导演台', desc: '3D 构图 / 机位 / 镜头', w: 420, h: 280, icon: 'director'}
-};
-var TYPE_ORDER = ['text', 'image', 'video', 'audio', 'script', 'upload', 'director'];
+  var NODE_TYPES = {
+    text:     { name: '文本',   desc: '剧情 / 提示词 / 风格契约', w: 290, h: 196, icon: 'text' },
+    image:    { name: '图片',   desc: '首帧 / 三视图 / 场景参考', w: 300, h: 248, icon: 'image' },
+    video:    { name: '视频',   desc: '首尾帧 / 运镜参考出片',   w: 332, h: 266, icon: 'video' },
+    audio:    { name: '音频',   desc: '旁白 / 音效 / 环境音',     w: 280, h: 126, icon: 'audio' },
+    script:   { name: '脚本',   desc: '分镜 / 起势接触落点表',   w: 296, h: 214, icon: 'script' },
+    upload:   { name: '上传',   desc: '本地图/片/音参考输入',     w: 280, h: 212, icon: 'upload' },
+    director: { name: '导演台', desc: '3D 素体走位 / 运镜双输出', w: 332, h: 248, icon: 'cube' }
+  };
+  var TYPE_ORDER = ['text', 'image', 'video', 'audio', 'script', 'upload', 'director'];
+  var INPUT_ROLES = ['首帧', '尾帧', '参考图', '参考视频', '提示词', '音频'];
+  var MODEL_HINTS = [
+    { id: 'local-demo',  label: '本地演示' },
+    { id: 'claude-self', label: 'Muse 默认' },
+    { id: 'gemini-web',  label: 'Gemini · 生图/视频' },
+    { id: 'claude-mail', label: '其他 Muse 任务单' }
+  ];
 
-var DEFAULT_EXECUTORS = [
-{ id: 'local-demo', name: '本地演示'},
-{ id: 'claude-self', name: '本 Muse'},
-{ id: 'claude-mail', name: '其他 Muse 邮箱派活'},
-{ id: 'gemini-web', name: 'Gemini 网页队列'}
-];
+  var PRESET_PROMPTS = [
+    { id: 'p1', cat: '风格契约', title: '东方暗金写实电影', body: '东方暗金写实电影质感，暖金逆光穿云体积光，低饱和玄铁灰配暖橙火光，胶片颗粒感，16:9，无字幕无水印。' },
+    { id: 'p2', cat: '三视图',   title: '角色标准三视图基准', body: '纯浅灰背景角色设定三视图（正面、侧面、背面），同比例站立，面部与发型五官清晰一致，服装纹理与配饰完整，无文字无水印，作为后续全剧唯一参考基准。' },
+    { id: 'p3', cat: '武打',     title: '起势→接触→落点快切', body: '动作起势：压低重心右脚蹬地蓄力；接触瞬间：横扫击中格挡兵器火星四溅并微震；落点收势：借反冲后滑半步稳住。2.0秒快切，手持跟拍甩镜，禁止慢悠悠站桩对挥。' },
+    { id: 'p4', cat: '风景意境', title: '六段式空镜慢推', body: '【主体】清晨冷杉山谷与薄雾【光影】低角度暖金晨光穿云柱【景别】远景→中景【运镜】24mm 缓慢稳定前推【节奏】6秒舒缓呼吸感【约束】电影感无字幕无水印。' },
+    { id: 'p5', cat: '衔接',     title: '尾帧接首帧连续镜头', body: '严格延续上一镜尾帧的人物位置、朝向、持物与光影色温，动作自然衔接无跳切，镜头平滑过渡，5秒，16:9，无文字水印。' }
+  ];
 
-var EVAL_LABELS = { pending: '待评估', passed: '评估通过', rejected: '打回'};
-var TASK_LABELS = { queued: '排队', running: '执行中', done: '完成', failed: '失败', rejected: '打回'};
-var VIDEO_ROLES = ['首帧', '尾帧', '参考图', '参考视频'];
-var KIND_LABELS = { text: '文本', image: '图片', video: '视频', audio: '音频'};
+  var DEFAULT_LESSONS = [
+    { id: 'l1', cat: '武打节奏', track: 'story', title: '动作慢悠悠、发飘、像慢动作对挥', cause: '单镜塞进 5 秒以上且没拆起势/接触/落点，AI 自动放慢填满时长。', fix: '武打单镜压到 1.5–2.5s，先在 3D 导演台用「起势/出拳/格挡」素体定关键帧，提示词写清物理动词与受力反冲。' },
+    { id: 'l2', cat: '身份串帮', track: 'story', title: '换镜就换脸、服装配色乱变', cause: '没锁定全剧风格契约，或参考图顺序乱放、没把三视图排第一位。', fix: '先出干净的「角色三视图基准」存进项目共享素材库，每次生图/生视频把三视图放参考列表第 1 位，绝不盲抽 10 次碰运气。' },
+    { id: 'l3', cat: '衔接跳帧', track: 'story', title: '人物瞬移、方向反打越轴', cause: '上一段结束状态没传给下一段，纯靠文字描述站位。', fix: '视频出完立刻点「截取尾帧入库」，下一镜/下一集直接连作「首帧」；复杂对峙先在导演台摆好左右轴线再导出构图图。' },
+    { id: 'l4', cat: '物理失真', track: 'art',   title: '画面好看但违背常识（如隔玻璃点蜡烛）', cause: '提示词像散文诗，不像导演分镜；省略中间物理步骤。', fix: '按导演视角逐条自问“现实里怎么发生？”，写实动作顺序（推门→进屋→点火）；生成后必抽首/中/尾 3 帧复验。' },
+    { id: 'l5', cat: '盲目重试', track: 'all',   title: '失败→放弃→再抽→继续失败烧光额度', cause: '没有做失败归因，原提示词反复抽卡。', fix: '每次打回只改 1 个条件并记入本账本；同一问题两轮修不好，立刻停下来改机位、拆短镜头或改用导演台参考图。' }
+  ];
 
-var PRESET_PROMPTS = [
-{ id: 'preset-1', cat: '图片', title: '电影感人像', body: '电影感人像摄影，站在，柔和侧光，浅景深，85mm 焦段，皮肤质感真实，背景虚化有层次，16:9 横构图，无文字无水印'},
-{ id: 'preset-2', cat: '图片', title: '产品海报主图', body: '产品海报主图，居中大特写，纯色渐变背景，柔和棚拍光影，底部留白放标题，质感高级，商业广告级渲染'},
-{ id: 'preset-3', cat: '视频', title: '电影分镜 · 推进镜头', body: '镜头缓慢推进，在中，电影级光影，浅景深，画面稳定无抖动，5 秒，16:9，无字幕无水印'},
-{ id: 'preset-4', cat: '视频', title: '首尾帧过渡', body: '从首帧自然过渡到尾帧，保持一致，动作连贯，镜头匀速运动，光线与色调前后统一，5 秒，16:9'},
-{ id: 'preset-5', cat: '文本', title: '短视频口播稿', body: '写一条 45 秒短视频口播稿，主题：前 3 秒抛钩子，中间讲清一个机制并举例，结尾回收开头并引导关注。口语化，短句，每句不超过 20 字'},
-{ id: 'preset-6', cat: '脚本', title: '分镜脚本拆分', body: '把创意拆成 5 个分镜，每镜写清：景别、机位运动、画面内容、台词/旁白、时长。总时长控制在 30 秒内'},
-{ id: 'preset-7', cat: '音频', title: '旁白配音', body: '用温和清晰的女声朗读：。语速适中，停顿自然，情绪，无背景音乐'},
-{ id: 'preset-8', cat: '导演台', title: '镜头语言说明', body: '场景，景别，焦段，机位，主体位于画面三分法交点，前景有遮挡营造纵深'}
-];
+  var UPSTREAM_SKILLS = [
+    { name: 'muse-video-prompt-skill', url: 'https://github.com/masonmosen/muse-video-prompt-skill', desc: '六段式电影提示词导演、连续片段拼接与抽帧验收（MIT，纯文本 31KB）。', cmd: 'git clone https://github.com/masonmosen/muse-video-prompt-skill.git' },
+    { name: 'Muse-animated-short-film', url: 'https://github.com/sonlovinbot-team/Muse-animated-short-film', desc: '端到端短片流水线：设定表 → 关键帧 → Mega Prompt → 旁白 → FFmpeg 拼接 + Match-cut（MIT）。', cmd: 'git clone https://github.com/sonlovinbot-team/Muse-animated-short-film.git' },
+    { name: 'muse-video-skill', url: 'https://github.com/LuoJiangYong/muse-video-skill', desc: '6 角色虚拟剧组 + 38 个经典镜头/风格案例库 + Creative Pack，极适合艺术风景定影调（MIT）。', cmd: 'git clone https://github.com/LuoJiangYong/muse-video-skill.git' }
+  ];
 
-/* 内联 SVG 线条图标：24 网格 / stroke 2 / 圆头圆角 */
-function svgIcon(inner) {
-return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
-}
-var ICONS = {
-canvas: svgIcon('<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5-9 9"/>'),
-plus: svgIcon('<path d="M12 5v14M5 12h14"/>'),
-minus: svgIcon('<path d="M5 12h14"/>'),
-x: svgIcon('<path d="M6 6l12 12M18 6L6 18"/>'),
-edit: svgIcon('<path d="M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5L17 3z"/>'),
-trash: svgIcon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>'),
-copy: svgIcon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
-undo: svgIcon('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
-redo: svgIcon('<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>'),
-fit: svgIcon('<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/>'),
-sparkles: svgIcon('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/>'),
-sun: svgIcon('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
-moon: svgIcon('<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/>'),
-assets: svgIcon('<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/>'),
-book: svgIcon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a1 1 0 0 0-1-1H6.5A2.5 2.5 0 0 0 4 5.5v14z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>'),
-tasks: svgIcon('<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 5l1 1 2-2M4 11l1 1 2-2M4 17l1 1 2-2"/>'),
-list: svgIcon('<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>'),
-arrange: svgIcon('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
-more: svgIcon('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>'),
-play: svgIcon('<path d="M7 4.5v15l13-7.5-13-7.5z"/>'),
-download: svgIcon('<path d="M12 3v12M6.5 10L12 15.5 17.5 10M4 20h16"/>'),
-check: svgIcon('<path d="M4.5 12.5l5 5L19.5 7"/>'),
-retry: svgIcon('<path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/>'),
-loader: svgIcon('<path d="M12 3a9 9 0 1 0 9 9"/>'),
-text: svgIcon('<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h6M9 17h6"/>'),
-image: svgIcon('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>'),
-video: svgIcon('<rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="M15.5 10.5L21.5 7v10l-6-3.5"/>'),
-audio: svgIcon('<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>'),
-script: svgIcon('<path d="M6 2h12v20H6z"/><path d="M9 7h6M9 11h6M9 15h4"/>'),
-upload: svgIcon('<path d="M12 16V4M6.5 9.5L12 4l5.5 5.5"/><path d="M4 20h16"/>'),
-director: svgIcon('<path d="M3 10h18v10H3z"/><path d="M3.5 5.5L20.5 3l.7 4L4.2 9.5z"/><path d="M8 4.8l2 4.2M13.5 4l2 4.2M19 3.2l2 4.2"/>')
-};
-function icon(name) { return '<span data-icon="' + name + '">' + (ICONS[name] || '') + '</span>';}
-function hydrateIcons(root) {
-(root || document).querySelectorAll('[data-icon]:empty').forEach(function (el) {
-var name = el.getAttribute('data-icon');
-if (ICONS[name]) el.innerHTML = ICONS[name];
-});
-}
-
-/* ================= 工具 ================= */
-function uid(prefix) {
-return (prefix || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-}
-function esc(s) {
-return String(s == null? '': s)
-.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v));}
-function fmtTime(ts) {
-var d = new Date(ts);
-function p(n) { return (n < 10? '0': '') + n;}
-return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-}
-function executorList() {
-if (window.Executors && Array.isArray(window.Executors.list) && window.Executors.list.length) {
-return window.Executors.list;
-}
-return DEFAULT_EXECUTORS;
-}
-function executorName(id) {
-var found = executorList().filter(function (e) { return e.id === id;})[0];
-return found? found.name: id;
-}
-
-/* ================= 状态 ================= */
-function makeNode(type, x, y, title, prompt) {
-var spec = NODE_TYPES[type];
-return {
-id: uid('node'), type: type, x: Math.round(x), y: Math.round(y),
-w: spec.w, h: spec.h,
-title: title || (spec.name + '节点'),
-prompt: prompt || '',
-executor: 'local-demo',
-evalStatus: 'pending', evalNote: '',
-takes: [], currentTakeId: null,
-output: { kind: null, value: null},
-outputImage: null, outputVideo: null,
-config: {}
-};
-}
-function makeEdge(from, fromPort, to, toPort, role) {
-return { id: uid('edge'), from: from, fromPort: fromPort || 'out', to: to, toPort: toPort || 'in', role: role || ''};
-}
-
-function sampleState() {
-var text = makeNode('text', 60, 140, '创意文案', '雨夜便利店门口，一只橘猫蹲在屋檐下等主人，霓虹灯映在水洼里。主人撑伞出现，猫起身迎上去，温暖收尾。');
-var image = makeNode('image', 500, 110, '首帧画面', '电影感画面：雨夜便利店，橘猫蹲在屋檐下，霓虹灯光映在湿地面水洼里，浅景深，16:9，无文字无水印');
-var video = makeNode('video', 950, 110, '成片视频', '镜头缓慢推进，雨丝细密，橘猫抬头看向镜头方向，尾巴轻晃，5 秒，16:9，无字幕');
-var director = makeNode('director', 500, 440, '导演台 · 构图', '');
-director.config.director = {
-type: 'street', duration: 5,
-camera: { azimuth: 35, elevation: 18, distance: 6, focal: 35, shot: '中景', target: [0, 1, 0] },
-persons: [{ id: 'sample-person', name: '人物1', x: 0, z: 0, rot: 0, scale: 1, pose: '站', color: '#E85D2A' }],
-props: [], keyframes: []
-};
-var board = {
-id: uid('board'), name: '示例画板', nodes: [text, image, video, director],
-edges: [
-makeEdge(text.id, 'out', image.id, 'in', '参考'),
-makeEdge(image.id, 'out', video.id, 'in', '首帧'),
-makeEdge(director.id, 'out-image', video.id, 'in', '首帧')
-]
-};
-return {
-boards: [board], activeBoardId: board.id,
-assets: [], prompts: [], tasks: [], theme: 'light'
-};
-}
-
-function loadState() {
-try {
-var raw = localStorage.getItem(STORAGE_KEY);
-if (!raw) return null;
-var parsed = JSON.parse(raw);
-if (!parsed ||!Array.isArray(parsed.boards) ||!parsed.boards.length) return null;
-parsed.assets = parsed.assets || [];
-parsed.prompts = parsed.prompts || [];
-parsed.tasks = parsed.tasks || [];
-parsed.theme = parsed.theme === 'dark'? 'dark': 'light';
-if (!parsed.boards.some(function (b) { return b.id === parsed.activeBoardId;})) {
-parsed.activeBoardId = parsed.boards[0].id;
-}
-/* 刷新页面后，执行中 / 排队的任务视为中断 */
-parsed.tasks.forEach(function (t) {
-if (t.status === 'running') { t.status = 'failed'; t.note = (t.note? t.note + '；': '') + '页面刷新，任务中断，可重试';}
-});
-return parsed;
-} catch (err) {
-return null;
-}
-}
-
-var state = loadState() || sampleState();
-var view = { x: 40, y: 60, scale: 0.9}; /* 平移 / 缩放（不持久化） */
-var selectedNodeId = null;
-var selectedEdgeId = null;
-var editingNodeId = null;
-var pendingPort = null; /* 点选连线：已选中的源端口 {nodeId, port} */
-var activeTab = 'nodes';
-var runningNodes = {}; /* nodeId -> true（运行中） */
-var lastShots = null; /* 助手拆分预览 */
-var uploadTargetNodeId = null;
-
-var undoStack = [];
-var redoStack = [];
-
-/* ================= DOM ================= */
-var $ = function (id) { return document.getElementById(id);};
-var viewport = $('canvasViewport'), world = $('world'), nodesLayer = $('nodesLayer'),
-edgesSvg = $('edgesSvg'), panelContent = $('panelContent'), leftPanel = $('leftPanel'),
-assistantPanel = $('assistantPanel'), selectionBar = $('selectionBar'),
-editPanel = $('editPanel'), moreMenu = $('moreMenu'), toastEl = $('toast'),
-boardSelect = $('boardSelect'), saveStateEl = $('saveState');
-
-function board() {
-return state.boards.filter(function (b) { return b.id === state.activeBoardId;})[0] || state.boards[0];
-}
-function nodeById(id) {
-return board().nodes.filter(function (n) { return n.id === id;})[0] || null;
-}
-function findNodeAnyBoard(id) {
-for (var i = 0; i < state.boards.length; i++) {
-var found = state.boards[i].nodes.filter(function (n) { return n.id === id;})[0];
-if (found) return { board: state.boards[i], node: found};
-}
-return null;
-}
-
-/* ================= 持久化 / 历史 ================= */
-var saveTimer = null;
-function save() {
-saveStateEl.textContent = '保存中…';
-clearTimeout(saveTimer);
-saveTimer = setTimeout(function () {
-try {
-localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-saveStateEl.textContent = '已保存 ' + fmtTime(Date.now()).slice(6);
-} catch (err) {
-saveStateEl.textContent = '保存失败';
-toast('本地存储已满（多为上传文件过大），请删除大文件节点后重试');
-}
-}, 250);
-}
-function snapshot() {
-return JSON.stringify({ boards: state.boards, activeBoardId: state.activeBoardId, assets: state.assets, prompts: state.prompts});
-}
-function pushHistory() {
-undoStack.push(snapshot());
-if (undoStack.length > 60) undoStack.shift();
-redoStack = [];
-updateUndoButtons();
-}
-function restoreSnapshot(json) {
-var s = JSON.parse(json);
-state.boards = s.boards; state.activeBoardId = s.activeBoardId;
-state.assets = s.assets; state.prompts = s.prompts;
-selectedNodeId = null; selectedEdgeId = null; pendingPort = null;
-closeEditPanel();
-renderAll(); save();
-}
-function undo() {
-if (!undoStack.length) { toast('没有可撤销的操作'); return;}
-redoStack.push(snapshot());
-restoreSnapshot(undoStack.pop());
-updateUndoButtons();
-toast('已撤销');
-}
-function redo() {
-if (!redoStack.length) { toast('没有可重做的操作'); return;}
-undoStack.push(snapshot());
-restoreSnapshot(redoStack.pop());
-updateUndoButtons();
-toast('已重做');
-}
-function updateUndoButtons() {
-$('undoBtn').disabled =!undoStack.length;
-$('redoBtn').disabled =!redoStack.length;
-}
-
-var toastTimer = null;
-function toast(msg) {
-toastEl.textContent = msg;
-toastEl.hidden = false;
-clearTimeout(toastTimer);
-toastTimer = setTimeout(function () { toastEl.hidden = true;}, 2600);
-}
-
-  /* ================= 视图（平移 / 缩放） ================= */
-  function applyView() {
-    world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')';
-    var grid = 24 * view.scale;
-    viewport.style.backgroundSize = grid + 'px ' + grid + 'px';
-    viewport.style.backgroundPosition = view.x + 'px ' + view.y + 'px';
-    var pct = Math.round(view.scale * 100) + '%';
-    $('zoomLabel').textContent = pct;
-    $('zoomLabelMobile').textContent = pct;
-    drawMinimap();
+  /* ================= 内联 SVG 图标 ================= */
+  function svg(d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; }
+  var ICONS = {
+    infinity:    svg('<path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"/>'),
+    sidebar:     svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>'),
+    chevronLeft: svg('<path d="M15 18l-6-6 6-6"/>'),
+    plus:        svg('<path d="M12 5v14M5 12h14"/>'),
+    minus:       svg('<path d="M5 12h14"/>'),
+    x:           svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    undo:        svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
+    redo:        svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>'),
+    moon:        svg('<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/>'),
+    sun:         svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+    sparkles:    svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/>'),
+    folder:      svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+    cube:        svg('<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M21 7l-9 5-9-5"/>'),
+    book:        svg('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a1 1 0 0 0-1-1H6.5A2.5 2.5 0 0 0 4 5.5v14z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>'),
+    tasks:       svg('<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>'),
+    shield:      svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'),
+    arrange:     svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+    more:        svg('<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
+    list:        svg('<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>'),
+    text:        svg('<path d="M4 7V5h16v2M12 5v14M8 19h8"/>'),
+    image:       svg('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>'),
+    video:       svg('<rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="M15.5 10.5L21.5 7v10l-6-3.5"/>'),
+    audio:       svg('<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>'),
+    script:      svg('<path d="M6 2h12v20H6z"/><path d="M9 7h6M9 11h6M9 15h4"/>'),
+    upload:      svg('<path d="M12 16V4M6.5 9.5L12 4l5.5 5.5"/><path d="M4 20h16"/>'),
+    play:        svg('<path d="M7 4.5v15l13-7.5z"/>'),
+    film:        svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 12h18"/>'),
+    fit:         svg('<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/>'),
+    trash:       svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
+    copy:        svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+    camera:      svg('<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3"/>'),
+    loader:      svg('<path d="M12 3a9 9 0 1 0 9 9"/>')
+  };
+  function icon(n) { return '<span data-icon="' + n + '">' + (ICONS[n] || '') + '</span>'; }
+  function hydrateIcons(root) {
+    (root || document).querySelectorAll('[data-icon]').forEach(function (el) {
+      var n = el.getAttribute('data-icon');
+      if (ICONS[n]) el.innerHTML = ICONS[n];
+    });
   }
-  function screenToWorld(clientX, clientY) {
-    var rect = viewport.getBoundingClientRect();
+
+  /* ================= 工具 ================= */
+  var $ = function (id) { return document.getElementById(id); };
+  function uid(p) { return (p || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function makeNode(type, x, y, title, prompt, extra) {
+    var spec = NODE_TYPES[type] || NODE_TYPES.text;
+    var n = {
+      id: uid('n'), type: type, x: Math.round(x), y: Math.round(y), w: spec.w, h: spec.h,
+      title: title || (spec.name + '节点'), prompt: prompt || '',
+      executor: 'claude-self', evalStatus: 'pending', evalNote: '',
+      takes: [], output: { kind: null, value: null }, outputImage: null, outputVideo: null,
+      config: {}, badge: ''
+    };
+    if (extra) Object.keys(extra).forEach(function (k) { n[k] = extra[k]; });
+    return n;
+  }
+  function makeEdge(from, fromPort, to, toPort, role, style) {
+    return { id: uid('e'), from: from, fromPort: fromPort || 'out', to: to, toPort: toPort || 'in', role: role || '', style: style || '' };
+  }
+
+  /* ================= 示例项目：《西游记》双集 + 风景意境短片 ================= */
+  function sampleState() {
+    var nText = makeNode('text', 60, 120, '文本 · 第1集剧情', '镜1：大闹天宫。齐天大圣腾云跃过南天门，金箍棒横扫破开云雾，天兵后退。', { badge: '已完成', evalStatus: 'passed', executor: 'claude-self' });
+    var nImg = makeNode('image', 430, 96, '图片 · 悟空首帧', '金甲悟空立于云端南天门前，电影感暖金逆光，16:9，无文字无水印。', { badge: '已存素材库', evalStatus: 'passed', executor: 'gemini-web', config: { ph: 'ph-img', pill: '16:9 · 首帧图' } });
+    var nVid = makeNode('video', 820, 96, '视频 · 镜1 大闹天宫', '【起势→接触→落点】2.5s 快切：悟空压身蹬云跃起→横扫荡开天兵→借势落定石门中轴。', { badge: '首帧已连', evalStatus: 'pending', executor: 'claude-self', config: { ph: 'ph-vid', pill: '00:00 / 02:50' } });
+    var nDir = makeNode('director', 430, 420, '3D 导演台 · 森林行走', 'UE 人偶素体 · 森林小路行走 · 0–60s 运镜预演', {
+      badge: 'UE素体·10s',
+      config: {
+        ph: 'ph-dir',
+        director: {
+          type: 'forest', duration: 10, showLabels: true,
+          camera: { azimuth: 32, elevation: 14, distance: 8.5, focal: 35, shot: '全景', target: [0, 1.0, 0] },
+          persons: [{ id: 'p-wukong', name: '角色1', bodyType: 'mannequin', x: 0, z: -3.5, rot: 0, scale: 1, pose: '走', color: '#4F8EF7', visible: true }],
+          props: [],
+          keyframes: [
+            { id: 'kf1', time: 0, persons: { 'p-wukong': { x: 0, z: -3.5, rot: 0, pose: '走' } }, camera: { azimuth: 32, elevation: 14, distance: 8.5, focal: 35 } },
+            { id: 'kf2', time: 5, persons: { 'p-wukong': { x: 0.2, z: 0.5, rot: 6, pose: '走' } }, camera: { azimuth: 12, elevation: 11, distance: 6.2, focal: 42 } },
+            { id: 'kf3', time: 10, persons: { 'p-wukong': { x: -0.1, z: 4.2, rot: -4, pose: '站' } }, camera: { azimuth: -20, elevation: 13, distance: 7.4, focal: 50 } }
+          ]
+        }
+      }
+    });
+    var nTail = makeNode('image', 836, 420, '尾帧已入库 · EP01-S01', '已自动归档至《西游记》共享素材库，第 2 集可直接引用为首帧。', { badge: '跨集共用', evalStatus: 'passed', executor: 'claude-self', config: { ph: 'ph-tail', pill: '★ 第1集尾帧', isTail: true } });
+
+    var ep1 = {
+      id: 'ep-1', name: '第 1 集 · 大闹天宫', sub: '含导演台/尾帧',
+      nodes: [nText, nImg, nVid, nDir, nTail],
+      edges: [
+        makeEdge(nText.id, 'out', nImg.id, 'in', '剧情', 'edge-text'),
+        makeEdge(nImg.id, 'out', nVid.id, 'in', '首帧', 'edge-image'),
+        makeEdge(nDir.id, 'out-image', nVid.id, 'in', '构图', 'edge-director'),
+        makeEdge(nVid.id, 'out', nTail.id, 'in', '提取尾帧', 'edge-cross')
+      ]
+    };
+
+    var e2Ref = makeNode('upload', 80, 140, '跨集尾帧 · EP01-S01', '引用自项目共享素材库（第 1 集大闹天宫尾帧），保证人物与色调连贯。', { badge: '来自第1集', evalStatus: 'passed', config: { ph: 'ph-tail', pill: '★ 第1集尾帧', isTail: true } });
+    var e2Txt = makeNode('text', 80, 390, '文本 · 第2集剧情', '镜1：五指山下。尘埃落定，暖金天光转为苍冷山影，镜头缓慢拉远。', { badge: '待生成', executor: 'claude-self' });
+    var e2Vid = makeNode('video', 490, 175, '视频 · 镜1 五指山下', '延续上集尾帧动作与方向，从近景缓慢拉远至远景展现五指山苍凉压迫感。', { badge: '待出片', executor: 'claude-self', config: { ph: 'ph-vid', pill: '00:00 / 04:00' } });
+    var ep2 = {
+      id: 'ep-2', name: '第 2 集 · 五指山下', sub: '引用 EP01 尾帧',
+      nodes: [e2Ref, e2Txt, e2Vid],
+      edges: [
+        makeEdge(e2Ref.id, 'out', e2Vid.id, 'in', '首帧(跨集)', 'edge-cross'),
+        makeEdge(e2Txt.id, 'out', e2Vid.id, 'in', '提示词', 'edge-text')
+      ]
+    };
+
+    var proj1 = {
+      id: 'proj-xiyou',
+      name: '《西游记》',
+      track: 'story',
+      ratio: '16:9',
+      styleContract: '东方暗金写实电影质感，暖金逆光与云雾体积光，无字幕无水印。',
+      episodes: [ep1, ep2],
+      activeEpisodeId: ep1.id,
+      assets: [
+        { id: 'a1', kind: 'image', isTail: false, name: '悟空 · 三视图基准', from: '角色册', epName: '共用基准', ph: 'ph-img', value: null, createdAt: Date.now() - 3600000 },
+        { id: 'a2', kind: 'image', isTail: true,  name: 'EP01-S01 大闹天宫尾帧', from: '第 1 集提取', epName: '第 1 集', ph: 'ph-tail', value: null, createdAt: Date.now() - 1800000 },
+        { id: 'a3', kind: 'image', isTail: false, name: '南天门 · 云海空景', from: '场景册', epName: '共用基准', ph: 'ph-dir', value: null, createdAt: Date.now() - 1200000 },
+        { id: 'a4', kind: 'video', isTail: false, name: '镜1 荒原石门运镜参考', from: '3D 导演台', epName: '第 1 集', ph: 'ph-vid', value: null, createdAt: Date.now() - 600000 }
+      ]
+    };
+
+    var artEp1 = {
+      id: 'art-ep1', name: '第 1 段 · 晨雾冷杉', sub: '轨道 B · 意境空镜',
+      nodes: [
+        makeNode('text', 80, 140, '六段式光影提示词', '清晨冷杉山谷薄雾漫过，低角度金光穿云隙，24mm 缓慢稳定前推，5秒。', { badge: '轨道B', executor: 'claude-self' }),
+        makeNode('video', 470, 120, '空镜 · 金光穿谷', '按 38 案例库自然慢推节奏，电影感低饱和青灰配暖金晨光。', { badge: '待生成', executor: 'gemini-web', config: { ph: 'ph-dir', pill: '00:00 / 05:00' } })
+      ],
+      edges: []
+    };
+    artEp1.edges.push(makeEdge(artEp1.nodes[0].id, 'out', artEp1.nodes[1].id, 'in', '提示词', 'edge-text'));
+
+    var proj2 = {
+      id: 'proj-mist',
+      name: '晨雾山谷 · 意境短片',
+      track: 'art',
+      ratio: '16:9',
+      styleContract: '北欧冷青雾霭配低角度暖金晨光，慢呼吸节奏，无人物对白无字幕。',
+      episodes: [artEp1],
+      activeEpisodeId: artEp1.id,
+      assets: [
+        { id: 'aa1', kind: 'image', isTail: false, name: '冷杉山谷 · 色调 Moodboard', from: '参考图', epName: '共用基准', ph: 'ph-dir', value: null, createdAt: Date.now() - 900000 }
+      ]
+    };
+
     return {
-      x: (clientX - rect.left - view.x) / view.scale,
-      y: (clientY - rect.top - view.y) / view.scale
+      viewMode: 'home', // home | canvas | assets
+      projects: [proj1, proj2],
+      activeProjectId: proj1.id,
+      prompts: PRESET_PROMPTS.slice(),
+      lessons: DEFAULT_LESSONS.slice(),
+      tasks: [],
+      theme: 'light'
     };
   }
-  function zoomAt(clientX, clientY, factor) {
-    var rect = viewport.getBoundingClientRect();
-    var cx = clientX - rect.left, cy = clientY - rect.top;
-    var newScale = clamp(view.scale * factor, 0.12, 2.5);
-    var ratio = newScale / view.scale;
-    view.x = cx - (cx - view.x) * ratio;
-    view.y = cy - (cy - view.y) * ratio;
-    view.scale = newScale;
-    applyView();
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var s = JSON.parse(raw);
+        if (s && Array.isArray(s.projects) && s.projects.length) {
+          s.prompts = s.prompts || PRESET_PROMPTS.slice();
+          s.lessons = s.lessons || DEFAULT_LESSONS.slice();
+          s.tasks = s.tasks || [];
+          s.theme = s.theme === 'dark' ? 'dark' : 'light';
+          return s;
+        }
+      }
+      /* 兼容迁移旧版 v1 画板 */
+      var leg = localStorage.getItem(LEGACY_KEY);
+      if (leg) {
+        var ls = JSON.parse(leg);
+        if (ls && Array.isArray(ls.boards) && ls.boards.length) {
+          var eps = ls.boards.map(function (b) { return { id: b.id, name: b.name, sub: b.nodes.length + ' 节点', nodes: b.nodes, edges: b.edges }; });
+          return {
+            viewMode: 'home',
+            projects: [{ id: 'proj-migrated', name: '已迁移项目', track: 'story', ratio: '16:9', styleContract: '', episodes: eps, activeEpisodeId: eps[0].id, assets: ls.assets || [] }],
+            activeProjectId: 'proj-migrated',
+            prompts: PRESET_PROMPTS.concat(ls.prompts || []),
+            lessons: DEFAULT_LESSONS.slice(),
+            tasks: ls.tasks || [],
+            theme: ls.theme === 'dark' ? 'dark' : 'light'
+          };
+        }
+      }
+    } catch (e) {}
+    return null;
   }
-  function zoomCenter(factor) {
-    var rect = viewport.getBoundingClientRect();
-    zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+
+  var state = loadState() || sampleState();
+  var view = { x: 60, y: 80, scale: 0.92 };
+  var selectedNodeId = null, selectedEdgeId = null, editingNodeId = null, pendingPort = null;
+  var activeSubPanel = null; // null | nodes | prompts | tasks | lessons
+  var activeAssetTab = 'all';
+  var assistantTrack = 'story';
+  var lastShots = null;
+  var undoStack = [], redoStack = [];
+  var runningNodes = {};
+  var uploadTargetNodeId = null;
+
+  function proj() { return state.projects.filter(function (p) { return p.id === state.activeProjectId; })[0] || state.projects[0]; }
+  function ep() {
+    var p = proj();
+    return p.episodes.filter(function (e) { return e.id === p.activeEpisodeId; })[0] || p.episodes[0];
+  }
+  function nodeById(id) { return ep().nodes.filter(function (n) { return n.id === id; })[0] || null; }
+
+  var saveTimer = null;
+  function save() {
+    var el = $('saveState');
+    if (el) el.textContent = '保存中…';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); if (el) el.textContent = '已保存'; }
+      catch (e) { if (el) el.textContent = '空间已满'; toast('本地存储已满，请删除大文件素材'); }
+    }, 220);
+  }
+  function pushHistory() {
+    undoStack.push(JSON.stringify(state.projects));
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack = [];
+    updateUndoBtns();
+  }
+  function undo() {
+    if (!undoStack.length) return toast('没有可撤销操作');
+    redoStack.push(JSON.stringify(state.projects));
+    state.projects = JSON.parse(undoStack.pop());
+    renderWorkspace(); save(); toast('已撤销');
+  }
+  function redo() {
+    if (!redoStack.length) return toast('没有可重做操作');
+    undoStack.push(JSON.stringify(state.projects));
+    state.projects = JSON.parse(redoStack.pop());
+    renderWorkspace(); save(); toast('已重做');
+  }
+  function updateUndoBtns() {
+    if ($('undoBtn')) $('undoBtn').disabled = !undoStack.length;
+    if ($('redoBtn')) $('redoBtn').disabled = !redoStack.length;
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $('toast');
+    if (!t) return;
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 2600);
+  }
+
+  /* ================= 主题 ================= */
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', state.theme);
+    var ic = icon(state.theme === 'dark' ? 'sun' : 'moon');
+    if ($('themeBtn')) $('themeBtn').innerHTML = ic;
+    if ($('homeThemeBtn')) $('homeThemeBtn').innerHTML = ic;
+  }
+  function toggleTheme() {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(); drawMinimap(); save();
+    toast(state.theme === 'dark' ? '已切换深色主题' : '已切换浅色主题');
+  }
+
+  /* ================= 视图切换 ================= */
+  function showView(mode) {
+    state.viewMode = mode;
+    $('homeView').hidden = mode !== 'home';
+    $('workspaceView').hidden = mode === 'home';
+    if (mode === 'home') {
+      renderHome();
+    } else {
+      $('canvasWrap').hidden = mode !== 'canvas';
+      $('assetsView').hidden = mode !== 'assets';
+      renderWorkspace();
+      if (mode === 'canvas') setTimeout(fitAll, 30);
+    }
+    save();
+  }
+
+  /* ================= 项目空间首页 (W01 / M01) ================= */
+  function renderHome() {
+    var totalEps = state.projects.reduce(function (s, p) { return s + p.episodes.length; }, 0);
+    var totalAssets = state.projects.reduce(function (s, p) { return s + (p.assets || []).length; }, 0);
+    $('homeStats').innerHTML =
+      '<div class="stat-pill"><strong>' + state.projects.length + '</strong><span>项目空间</span></div>' +
+      '<div class="stat-pill"><strong>' + totalEps + '</strong><span>分集画布</span></div>' +
+      '<div class="stat-pill"><strong>' + totalAssets + '</strong><span>共享素材</span></div>' +
+      '<div class="stat-pill"><strong>' + state.lessons.length + '</strong><span>避坑经验</span></div>';
+
+    var grid = $('projectGrid');
+    grid.innerHTML = '';
+    state.projects.forEach(function (p) {
+      var tails = (p.assets || []).filter(function (a) { return a.isTail; }).length;
+      var card = document.createElement('article');
+      card.className = 'proj-card';
+      card.innerHTML =
+        '<div class="proj-cover' + (p.track === 'art' ? ' art' : '') + '">' +
+          '<div class="proj-cover-orb"></div>' +
+          '<div class="proj-cover-top">' +
+            '<span class="proj-tag">' + (p.track === 'art' ? '轨道 B · 艺术风景' : '轨道 A · 故事/武打') + '</span>' +
+            '<span class="proj-tag">' + esc(p.ratio || '16:9') + '</span>' +
+          '</div>' +
+          '<div class="proj-cover-title">' + esc(p.name) + '</div>' +
+        '</div>' +
+        '<div class="proj-body">' +
+          '<div class="proj-desc">' + esc(p.styleContract || '待锁定风格契约 · 点击进入分集画布开始创作') + '</div>' +
+          '<div class="proj-meta-row">' +
+            '<span class="proj-meta-chip">' + p.episodes.length + ' 集画布</span>' +
+            '<span class="proj-meta-chip">' + (p.assets || []).length + ' 共享素材</span>' +
+            (tails ? '<span class="proj-meta-chip">★ ' + tails + ' 跨集尾帧</span>' : '') +
+          '</div>' +
+          '<div class="proj-actions">' +
+            '<button class="btn btn-brand" data-enter="' + esc(p.id) + '">进入画布 →</button>' +
+            '<button class="btn btn-ghost" data-assets="' + esc(p.id) + '">素材库</button>' +
+          '</div>' +
+        '</div>';
+      grid.appendChild(card);
+    });
+
+    var addCard = document.createElement('button');
+    addCard.type = 'button';
+    addCard.className = 'proj-card proj-card-add';
+    addCard.innerHTML = icon('plus') + '<span>新建项目空间</span>';
+    addCard.onclick = openNewProjectModal;
+    grid.appendChild(addCard);
+
+    grid.querySelectorAll('[data-enter]').forEach(function (b) {
+      b.onclick = function () { state.activeProjectId = b.getAttribute('data-enter'); showView('canvas'); };
+    });
+    grid.querySelectorAll('[data-assets]').forEach(function (b) {
+      b.onclick = function () { state.activeProjectId = b.getAttribute('data-assets'); showView('assets'); };
+    });
+    hydrateIcons(grid);
+  }
+
+  /* 新建项目弹窗 (W02) */
+  var newProjTrack = 'story';
+  function openNewProjectModal() {
+    $('newProjName').value = ''; $('newProjStyle').value = '';
+    newProjTrack = 'story';
+    $('newProjTrackPicker').querySelectorAll('.track-card').forEach(function (c) {
+      c.classList.toggle('active', c.getAttribute('data-track') === 'story');
+    });
+    $('newProjectModal').hidden = false;
+    setTimeout(function () { $('newProjName').focus(); }, 60);
+  }
+  function closeNewProjectModal() { $('newProjectModal').hidden = true; }
+  function confirmNewProject() {
+    var name = $('newProjName').value.trim() || '未命名项目';
+    var ratio = $('newProjRatio').value;
+    var style = $('newProjStyle').value.trim() || (newProjTrack === 'art' ? '自然电影感空镜，统一光影色温，无字幕无水印。' : '统一写实电影质感，角色三视图锁定，无字幕无水印。');
+    var e1 = {
+      id: uid('ep'), name: '第 1 集 · 开篇', sub: newProjTrack === 'art' ? '轨道 B · 意境' : '轨道 A · 故事',
+      nodes: [
+        makeNode('text', 80, 140, newProjTrack === 'art' ? '六段式光影提示词' : '第 1 集剧本/创意', newProjTrack === 'art' ? '【主体】…【光影】…【景别】…【运镜】…【节奏】5s【约束】无字幕无水印。' : '先锁定谁要什么、谁挡着、本集转折与尾帧状态。'),
+        makeNode('director', 440, 140, '3D 导演台 · 走位预演', '4 档中性素体 · 导出构图图/运镜参考视频', { config: { ph: 'ph-dir' } })
+      ],
+      edges: []
+    };
+    var p = { id: uid('proj'), name: name, track: newProjTrack, ratio: ratio, styleContract: style, episodes: [e1], activeEpisodeId: e1.id, assets: [] };
+    pushHistory();
+    state.projects.unshift(p);
+    state.activeProjectId = p.id;
+    closeNewProjectModal();
+    showView('canvas');
+    toast('已创建「' + name + '」并锁定 ' + ratio);
+  }
+
+  /* ================= 工作台渲染 ================= */
+  function renderWorkspace() {
+    var p = proj(), e = ep();
+    $('crumbProject').textContent = p.name;
+    $('crumbEpisodeBtn').textContent = e.name;
+    $('sidebarProjName').textContent = p.name;
+    $('sidebarProjMeta').textContent = '返回项目空间 · ' + (p.ratio || '16:9');
+    $('assetsTopCount').textContent = (p.assets || []).length;
+    renderSidebar();
+    updateUndoBtns();
+    if (state.viewMode === 'canvas') {
+      renderNodes(); renderEdges(); applyTransform(); drawMinimap(); renderSelectionBar();
+    } else if (state.viewMode === 'assets') {
+      renderAssetsView();
+    }
+  }
+
+  function renderSidebar() {
+    var p = proj(), activeEp = ep();
+    var list = $('episodeList'); list.innerHTML = '';
+    p.episodes.forEach(function (item) {
+      var b = document.createElement('button');
+      b.className = 'ep-item' + (item.id === activeEp.id ? ' active' : '');
+      b.innerHTML = icon('film') + '<div class="ep-item-text"><span class="ep-item-title">' + esc(item.name) + '</span><span class="ep-item-sub">' + item.nodes.length + ' 节点 · ' + esc(item.sub || '分集画布') + '</span></div>';
+      b.onclick = function () {
+        p.activeEpisodeId = item.id; selectedNodeId = null; selectedEdgeId = null; closeEditPanel();
+        closeMobileDrawer();
+        if (state.viewMode !== 'canvas') showView('canvas'); else { renderWorkspace(); fitAll(); }
+        save();
+      };
+      list.appendChild(b);
+    });
+
+    var assets = p.assets || [];
+    var imgs = assets.filter(function (a) { return a.kind === 'image'; }).length;
+    var vids = assets.filter(function (a) { return a.kind === 'video'; }).length;
+    var tails = assets.filter(function (a) { return a.isTail; }).length;
+    $('sidebarAssetLinks').innerHTML =
+      '<button class="sb-link" data-atab="all">' + icon('folder') + '<span>全部素材</span><span class="count">' + assets.length + '</span></button>' +
+      '<button class="sb-link" data-atab="image">' + icon('image') + '<span>图片 / 三视图</span><span class="count">' + imgs + '</span></button>' +
+      '<button class="sb-link" data-atab="tail">' + icon('camera') + '<span>跨集尾帧</span><span class="count">' + tails + '</span></button>' +
+      '<button class="sb-link" data-atab="video">' + icon('video') + '<span>参考视频</span><span class="count">' + vids + '</span></button>';
+    $('sidebarAssetLinks').querySelectorAll('.sb-link').forEach(function (btn) {
+      btn.onclick = function () { activeAssetTab = btn.getAttribute('data-atab'); closeMobileDrawer(); showView('assets'); };
+    });
+
+    document.querySelectorAll('.sb-mini-tab').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-panel') === activeSubPanel);
+    });
+    renderSidebarSubPanel();
+    hydrateIcons($('leftPanel'));
+  }
+
+  function renderSidebarSubPanel() {
+    var box = $('sidebarSubPanel');
+    if (!activeSubPanel) { box.hidden = true; return; }
+    box.hidden = false; box.innerHTML = '';
+    if (activeSubPanel === 'nodes') {
+      TYPE_ORDER.forEach(function (type) {
+        var sp = NODE_TYPES[type];
+        var b = document.createElement('button');
+        b.className = 'sb-add-card type-' + type;
+        b.innerHTML = '<span class="sb-add-ico">' + icon(sp.icon) + '</span><span class="sb-add-text"><strong>' + sp.name + '</strong><span>' + sp.desc + '</span></span>';
+        b.onclick = function () { addNode(type); closeMobileDrawer(); };
+        box.appendChild(b);
+      });
+    } else if (activeSubPanel === 'prompts') {
+      state.prompts.forEach(function (pr) {
+        var c = document.createElement('div'); c.className = 'mini-card';
+        c.innerHTML = '<strong>' + esc(pr.title) + '</strong><p>' + esc(pr.body) + '</p><div style="margin-top:6px"><button class="mini-btn primary">加为文本节点</button></div>';
+        c.querySelector('button').onclick = function () { addNode('text', { title: pr.title, prompt: pr.body }); closeMobileDrawer(); };
+        box.appendChild(c);
+      });
+    } else if (activeSubPanel === 'tasks') {
+      if (!state.tasks.length) { box.innerHTML = '<div class="muted-sm" style="padding:6px">暂无任务记录。点击节点右下角 ▶ 运行。</div>'; return; }
+      state.tasks.slice(0, 10).forEach(function (t) {
+        var c = document.createElement('div'); c.className = 'mini-card';
+        c.innerHTML = '<strong>' + esc(t.title) + '</strong><p>' + esc(t.status) + ' · ' + esc(t.note || '') + '</p>';
+        box.appendChild(c);
+      });
+    } else if (activeSubPanel === 'lessons') {
+      state.lessons.slice(0, 4).forEach(function (l) {
+        var c = document.createElement('div'); c.className = 'mini-card';
+        c.innerHTML = '<strong>' + esc(l.title) + '</strong><p>' + esc(l.fix) + '</p>';
+        box.appendChild(c);
+      });
+      var more = document.createElement('button'); more.className = 'mini-btn'; more.textContent = '在右侧打开完整经验账本 →';
+      more.onclick = function () { openAssistantTab('lessons'); closeMobileDrawer(); };
+      box.appendChild(more);
+    }
+    hydrateIcons(box);
+  }
+
+  /* ================= 无限画布视图与交互 ================= */
+  var vp = $('canvasViewport'), world = $('world'), edgesSvg = $('edgesSvg'), nodesLayer = $('nodesLayer');
+  function applyTransform() {
+    world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')';
+    var g = 24 * view.scale;
+    vp.style.backgroundSize = g + 'px ' + g + 'px';
+    vp.style.backgroundPosition = (view.x % g) + 'px ' + (view.y % g) + 'px';
+    var pct = Math.round(view.scale * 100) + '%';
+    if ($('zoomLabel')) $('zoomLabel').textContent = pct;
+    if ($('zoomPillMobile')) $('zoomPillMobile').textContent = pct;
+  }
+  function screenToWorld(cx, cy) {
+    var r = vp.getBoundingClientRect();
+    return { x: (cx - r.left - view.x) / view.scale, y: (cy - r.top - view.y) / view.scale };
   }
   function fitAll() {
-    var nodes = board().nodes;
-    var rect = viewport.getBoundingClientRect();
-    if (!nodes.length) { view = { x: 40, y: 60, scale: 1 }; applyView(); return; }
+    var nodes = ep().nodes;
+    var r = vp.getBoundingClientRect();
+    if (!nodes.length || r.width < 20) { view = { x: 40, y: 60, scale: 0.9 }; applyTransform(); drawMinimap(); return; }
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    nodes.forEach(function (n) {
-      minX = Math.min(minX, n.x); minY = Math.min(minY, n.y - 30);
-      maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h);
-    });
-    var pad = 60;
-    var scale = clamp(Math.min(
-      (rect.width - pad * 2) / Math.max(1, maxX - minX),
-      (rect.height - pad * 2 - 70) / Math.max(1, maxY - minY)
-    ), 0.12, 1.4);
-    view.scale = scale;
-    view.x = (rect.width - (maxX - minX) * scale) / 2 - minX * scale;
-    view.y = (rect.height - 70 - (maxY - minY) * scale) / 2 - minY * scale;
-    applyView();
+    nodes.forEach(function (n) { minX = Math.min(minX, n.x); minY = Math.min(minY, n.y - 28); maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h); });
+    var pad = 64;
+    var sx = (r.width - pad * 2) / Math.max(100, maxX - minX);
+    var sy = (r.height - pad * 2) / Math.max(100, maxY - minY);
+    view.scale = clamp(Math.min(sx, sy), 0.35, 1.12);
+    view.x = r.width / 2 - ((minX + maxX) / 2) * view.scale;
+    view.y = r.height / 2 - ((minY + maxY) / 2) * view.scale - 12;
+    applyTransform(); drawMinimap();
   }
-  function centerOnNode(node) {
-    var rect = viewport.getBoundingClientRect();
-    view.x = rect.width / 2 - (node.x + node.w / 2) * view.scale;
-    view.y = rect.height / 2 - (node.y + node.h / 2) * view.scale;
-    applyView();
+  function zoomAt(factor, cx, cy) {
+    var r = vp.getBoundingClientRect();
+    var px = cx != null ? cx : r.left + r.width / 2, py = cy != null ? cy : r.top + r.height / 2;
+    var before = screenToWorld(px, py);
+    view.scale = clamp(view.scale * factor, 0.25, 2.5);
+    view.x = px - r.left - before.x * view.scale;
+    view.y = py - r.top - before.y * view.scale;
+    applyTransform(); drawMinimap();
   }
 
-  /* 小地图 118x80（移动端 CSS 隐藏） */
-  var minimap = $('minimap');
-  var minimapTransform = null;
-  function drawMinimap() {
-    if (!minimap || window.innerWidth <= 760) return;
-    var ctx = minimap.getContext('2d');
-    var W = 118, H = 80;
-    var dark = state.theme === 'dark';
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = dark ? '#292625' : '#FBFAF7';
-    ctx.fillRect(0, 0, W, H);
-    var nodes = board().nodes;
-    var rect = viewport.getBoundingClientRect();
-    var viewWorld = {
-      x: -view.x / view.scale, y: -view.y / view.scale,
-      w: rect.width / view.scale, h: rect.height / view.scale
-    };
-    var minX = viewWorld.x, minY = viewWorld.y;
-    var maxX = viewWorld.x + viewWorld.w, maxY = viewWorld.y + viewWorld.h;
-    nodes.forEach(function (n) {
-      minX = Math.min(minX, n.x); minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h);
-    });
-    var pad = 120;
-    minX -= pad; minY -= pad; maxX += pad; maxY += pad;
-    var s = Math.min(W / (maxX - minX), H / (maxY - minY));
-    var ox = (W - (maxX - minX) * s) / 2, oy = (H - (maxY - minY) * s) / 2;
-    minimapTransform = { s: s, ox: ox, oy: oy, minX: minX, minY: minY };
-    var colors = { text: '#3B82F6', image: '#22B45E', video: '#9B6BFF', upload: '#F59E0B', audio: '#EC4899', script: '#F97316', director: '#14B8A6' };
-    nodes.forEach(function (n) {
-      ctx.fillStyle = colors[n.type] || '#999';
-      ctx.globalAlpha = n.id === selectedNodeId ? 1 : 0.65;
-      ctx.fillRect(ox + (n.x - minX) * s, oy + (n.y - minY) * s, Math.max(3, n.w * s), Math.max(3, n.h * s));
-    });
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = dark ? '#EFEAE3' : '#3B3833';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(ox + (viewWorld.x - minX) * s, oy + (viewWorld.y - minY) * s, viewWorld.w * s, viewWorld.h * s);
-  }
-
-  /* ================= 节点 / 连线渲染 ================= */
   function portPos(node, port) {
     if (port === 'in') return { x: node.x, y: node.y + node.h / 2 };
-    if (port === 'out-image') return { x: node.x + node.w, y: node.y + node.h * 0.38 };
-    if (port === 'out-video') return { x: node.x + node.w, y: node.y + node.h * 0.62 };
+    if (port === 'out-image') return { x: node.x + node.w, y: node.y + node.h * 0.36 };
+    if (port === 'out-video') return { x: node.x + node.w, y: node.y + node.h * 0.64 };
     return { x: node.x + node.w, y: node.y + node.h / 2 };
-  }
-  function edgePathD(x1, y1, x2, y2) {
-    var dx = Math.max(50, Math.abs(x2 - x1) * 0.45);
-    return 'M ' + x1 + ' ' + y1 + ' C ' + (x1 + dx) + ' ' + y1 + ', ' + (x2 - dx) + ' ' + y2 + ', ' + x2 + ' ' + y2;
-  }
-
-  function nodeStatusBadge(node) {
-    if (runningNodes[node.id]) return '<span class="status-badge st-running"><span class="dot"></span>运行中</span>';
-    var latest = null;
-    for (var i = state.tasks.length - 1; i >= 0; i--) {
-      if (state.tasks[i].nodeId === node.id) { latest = state.tasks[i]; break; }
-    }
-    if (latest && latest.status === 'queued') return '<span class="status-badge st-queued"><span class="dot"></span>排队中</span>';
-    if (latest && latest.status === 'failed') return '<span class="status-badge st-failed"><span class="dot"></span>失败</span>';
-    return '<span class="status-badge st-' + node.evalStatus + '"><span class="dot"></span>' + EVAL_LABELS[node.evalStatus] + '</span>';
-  }
-
-  function outputHTML(node) {
-    var out = node.output || {};
-    if (node.type === 'director') {
-      var d = (node.config && node.config.director) || {};
-      var sceneNames = { indoor: '室内', street: '街道', wild: '荒原' };
-      var scene = typeof d.scene === 'string' ? d.scene
-        : (d.sceneName || (d.scene && d.scene.name) || sceneNames[d.type] || '未设置场景');
-      var camera = d.camera || {};
-      var shot = d.shot || d.shotSize || camera.shot || '未选景别';
-      var focalRaw = d.focal || d.focalLength || camera.focal;
-      var focal = focalRaw ? (String(focalRaw).indexOf('mm') >= 0 ? focalRaw : focalRaw + 'mm') : '未选焦段';
-      var preview = node.outputImage
-        ? '<img src="' + esc(node.outputImage) + '" alt="构图预览">'
-        : '<div class="director-preview-empty">' + icon('director') + '<span>暂无构图预览</span></div>';
-      return '<div class="director-preview">' + preview + '</div>' +
-        '<div class="director-meta">' + esc(scene) + ' · ' + esc(shot) + ' · ' + esc(focal) + '</div>' +
-        '<button class="director-open-btn" data-action="open-director">' + icon('director') + '<span>打开导演台</span></button>';
-    }
-    if (out.kind === 'image' && out.value) {
-      return '<div class="node-output"><img src="' + esc(out.value) + '" alt="节点产物"></div>';
-    }
-    if (out.kind === 'video' && out.value) {
-      return '<div class="node-output"><video src="' + esc(out.value) + '" controls playsinline preload="metadata"></video></div>';
-    }
-    if (out.kind === 'audio' && out.value) {
-      return '<div class="node-output node-output-audio"><audio src="' + esc(out.value) + '" controls preload="metadata"></audio></div>';
-    }
-    if (out.kind === 'text' && out.value) {
-      return '<div class="node-output"><div class="node-output-text">' + esc(out.value) + '</div></div>';
-    }
-    if (node.type === 'upload') {
-      return '<button class="node-placeholder" data-action="pick-file">' + icon('upload') +
-        '<span>点击选择文件<br>图片 / 视频 / 音频</span></button>';
-    }
-    var hint = { text: '运行后生成文案', image: '运行后生成图片', video: '运行后生成视频', audio: '运行后生成音频', script: '运行后生成脚本' }[node.type] || '暂无产物';
-    return '<div class="node-placeholder">' + icon(NODE_TYPES[node.type].icon) + '<span>' + hint + '</span></div>';
-  }
-
-  function nodeHTML(node) {
-    var spec = NODE_TYPES[node.type];
-    var isRunning = !!runningNodes[node.id];
-    var ports = '<div class="port port-in" data-port="in" data-node-id="' + node.id + '" title="输入端口"></div>';
-    if (node.type === 'director') {
-      ports += '<div class="port port-out-image" data-port="out-image" data-node-id="' + node.id + '" title="构图输出"></div>' +
-        '<span class="port-label port-label-image">构图</span>' +
-        '<div class="port port-out-video" data-port="out-video" data-node-id="' + node.id + '" title="视频输出"></div>' +
-        '<span class="port-label port-label-video">视频</span>';
-    } else {
-      ports += '<div class="port port-out" data-port="out" data-node-id="' + node.id + '" title="输出端口：拖到目标节点，或点选后再点目标"></div>';
-    }
-    var promptHTML = node.prompt
-      ? '<div class="node-prompt">' + esc(node.prompt) + '</div>'
-      : '<div class="node-prompt" style="opacity:.6">（未填写提示词，双击编辑）</div>';
-    if (node.type === 'audio' || node.type === 'director') promptHTML = node.prompt ? promptHTML : '';
-    return '<div class="node type-' + node.type + (node.id === selectedNodeId ? ' selected' : '') + '" data-node-id="' + node.id + '"' +
-      ' style="left:' + node.x + 'px;top:' + node.y + 'px;width:' + node.w + 'px;height:' + node.h + 'px">' +
-      '<div class="node-title-out"><span class="node-title-dot"></span><span class="node-title-text">' + esc(node.title) + '</span></div>' +
-      '<div class="node-card">' +
-        '<div class="node-head"><span class="node-type-tag">' + icon(spec.icon) + '<span>' + spec.name + '</span></span>' + nodeStatusBadge(node) + '</div>' +
-        '<div class="node-body">' + promptHTML + outputHTML(node) + '</div>' +
-        '<div class="node-foot">' +
-          '<span class="executor-pill"><span class="dot"></span>' + esc(executorName(node.executor)) + '</span>' +
-          (node.evalNote ? '<span class="eval-note">' + esc(node.evalNote) + '</span>' : '') +
-          '<button class="run-btn' + (isRunning ? ' running' : '') + '" data-action="run" title="运行节点" aria-label="运行节点">' +
-            (isRunning ? '<span data-icon="loader" class="spin">' + ICONS.loader + '</span>' : icon('play')) +
-          '</button>' +
-        '</div>' +
-      '</div>' + ports + '</div>';
   }
 
   function renderNodes() {
-    nodesLayer.innerHTML = board().nodes.map(nodeHTML).join('');
-    $('emptyHint').hidden = board().nodes.length > 0;
-    markPendingPort();
-  }
-  function renderEdges(temp) {
-    var b = board();
-    var html = '';
-    b.edges.forEach(function (edge) {
-      var from = nodeById(edge.from), to = nodeById(edge.to);
-      if (!from || !to) return;
-      var p1 = portPos(from, edge.fromPort), p2 = portPos(to, edge.toPort);
-      var d = edgePathD(p1.x, p1.y, p2.x, p2.y);
-      html += '<path class="edge-hit" data-edge-id="' + edge.id + '" d="' + d + '"></path>' +
-        '<path class="edge-path' + (edge.id === selectedEdgeId ? ' selected' : '') + '" data-edge-id="' + edge.id + '" d="' + d + '"></path>';
-      if (edge.role) {
-        html += '<text class="edge-role-label" x="' + ((p1.x + p2.x) / 2) + '" y="' + ((p1.y + p2.y) / 2 - 7) + '">' + esc(edge.role) + '</text>';
-      }
-    });
-    if (temp) html += '<path class="edge-temp" d="' + edgePathD(temp.x1, temp.y1, temp.x2, temp.y2) + '"></path>';
-    edgesSvg.innerHTML = html;
-  }
-  function renderBoardSelect() {
-    boardSelect.innerHTML = state.boards.map(function (b) {
-      return '<option value="' + b.id + '"' + (b.id === state.activeBoardId ? ' selected' : '') + '>' + esc(b.name) + '</option>';
-    }).join('');
-  }
-  function renderAll() {
-    renderBoardSelect();
-    renderNodes();
-    renderEdges();
-    renderSelectionBar();
-    renderPanel();
-    applyView();
-    updateUndoButtons();
-  }
+    var nodes = ep().nodes;
+    $('emptyHint').hidden = nodes.length > 0;
+    nodesLayer.innerHTML = '';
+    nodes.forEach(function (n) {
+      var sp = NODE_TYPES[n.type] || NODE_TYPES.text;
+      var el = document.createElement('div');
+      el.className = 'node type-' + n.type + (n.id === selectedNodeId ? ' selected' : '');
+      el.setAttribute('data-node-id', n.id);
+      el.style.cssText = 'left:' + n.x + 'px;top:' + n.y + 'px;width:' + n.w + 'px;height:' + n.h + 'px';
 
-  function markPendingPort() {
-    nodesLayer.querySelectorAll('.port.pending').forEach(function (el) { el.classList.remove('pending'); });
-    if (!pendingPort) return;
-    var el = nodesLayer.querySelector('.port[data-node-id="' + pendingPort.nodeId + '"][data-port="' + pendingPort.port + '"]');
-    if (el) el.classList.add('pending');
-  }
+      var badgeCls = n.evalStatus === 'passed' ? 'ok' : (n.evalStatus === 'rejected' ? 'err' : (n.config && n.config.isTail ? 'cross' : (runningNodes[n.id] ? 'run' : 'warn')));
+      var badgeTxt = runningNodes[n.id] ? '运行中' : (n.badge || (n.evalStatus === 'passed' ? '已自检' : (n.evalStatus === 'rejected' ? '已打回' : '点击编辑')));
+      var modelLabel = (MODEL_HINTS.filter(function (m) { return m.id === n.executor; })[0] || {}).label || 'Muse 默认';
+      var isGem = n.executor === 'gemini-web';
 
-  /* 选中条：单击只选中，出现 编辑/复制/删除/运行 */
-  function renderSelectionBar() {
-    if (editingNodeId) { selectionBar.hidden = true; return; }
-    if (selectedEdgeId) {
-      var edge = board().edges.filter(function (e) { return e.id === selectedEdgeId; })[0];
-      if (!edge) { selectionBar.hidden = true; return; }
-      var from = nodeById(edge.from), to = nodeById(edge.to);
-      selectionBar.innerHTML =
-        '<span class="selection-name">连线' + (edge.role ? ' · ' + esc(edge.role) : '') + '</span>' +
-        '<span style="color:var(--muted);font-size:12px;padding:0 4px">' + esc(from ? from.title : '') + ' → ' + esc(to ? to.title : '') + '</span>' +
-        '<button class="danger" data-sel="delete-edge">' + icon('trash') + '<span>删除连线</span></button>';
-      selectionBar.hidden = false;
-      return;
-    }
-    var node = selectedNodeId ? nodeById(selectedNodeId) : null;
-    if (!node) { selectionBar.hidden = true; selectionBar.innerHTML = ''; return; }
-    selectionBar.innerHTML =
-      '<span class="selection-name">' + esc(node.title) + '</span>' +
-      '<button data-sel="edit">' + icon('edit') + '<span>编辑</span></button>' +
-      '<button data-sel="copy">' + icon('copy') + '<span>复制</span></button>' +
-      '<button class="danger" data-sel="delete">' + icon('trash') + '<span>删除</span></button>' +
-      '<button class="primary" data-sel="run">' + icon('play') + '<span>运行</span></button>';
-    selectionBar.hidden = false;
-  }
-  selectionBar.addEventListener('click', function (e) {
-    var btn = e.target.closest('[data-sel]');
-    if (!btn) return;
-    var action = btn.getAttribute('data-sel');
-    if (action === 'delete-edge' && selectedEdgeId) { deleteEdge(selectedEdgeId); return; }
-    var node = selectedNodeId ? nodeById(selectedNodeId) : null;
-    if (!node) return;
-    if (action === 'edit') openEditPanel(node.id);
-    else if (action === 'copy') duplicateNode(node.id);
-    else if (action === 'delete') deleteNode(node.id);
-    else if (action === 'run') runNode(node.id);
-  });
-
-  function selectNode(id) {
-    selectedNodeId = id;
-    selectedEdgeId = null;
-    nodesLayer.querySelectorAll('.node').forEach(function (el) {
-      el.classList.toggle('selected', el.getAttribute('data-node-id') === id);
-    });
-    renderEdges();
-    renderSelectionBar();
-    drawMinimap();
-  }
-  function selectEdge(id) {
-    selectedEdgeId = id;
-    selectedNodeId = null;
-    nodesLayer.querySelectorAll('.node.selected').forEach(function (el) { el.classList.remove('selected'); });
-    renderEdges();
-    renderSelectionBar();
-  }
-
-  /* ================= 节点增删改 ================= */
-  function overlaps(x, y, w, h, ignoreId) {
-    return board().nodes.some(function (n) {
-      if (n.id === ignoreId) return false;
-      return x < n.x + n.w + 28 && x + w + 28 > n.x && y < n.y + n.h + 44 && y + h + 28 > n.y;
-    });
-  }
-  /* 新节点自动找空位：以视口中心为起点螺旋搜索，不与已有节点重叠 */
-  function findEmptySpot(w, h, preferX, preferY) {
-    var rect = viewport.getBoundingClientRect();
-    var cx = preferX != null ? preferX : (-view.x + rect.width / 2) / view.scale - w / 2;
-    var cy = preferY != null ? preferY : (-view.y + rect.height / 2) / view.scale - h / 2;
-    if (!overlaps(cx, cy, w, h)) return { x: cx, y: cy };
-    var stepX = w + 70, stepY = h + 80;
-    for (var ring = 1; ring <= 8; ring++) {
-      for (var dx = -ring; dx <= ring; dx++) {
-        for (var dy = -ring; dy <= ring; dy++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-          var x = cx + dx * stepX, y = cy + dy * stepY;
-          if (!overlaps(x, y, w, h)) return { x: x, y: y };
+      var inner = '';
+      if (n.type === 'text' || n.type === 'script') {
+        inner = '<div class="node-prompt-box"><strong>' + esc(n.title.split('·')[1] || n.title) + '</strong><div class="node-prompt">' + esc((n.output && n.output.value) || n.prompt || '双击写提示词/剧情') + '</div></div>';
+      } else if (n.type === 'director') {
+        var dc = n.config && n.config.director;
+        var kfc = dc && dc.keyframes ? dc.keyframes.length : 0;
+        var durLbl = dc && dc.duration ? dc.duration + 's' : '10s';
+        var imgSrc = n.outputImage;
+        var vidSrc = n.outputVideo;
+        inner = '<div class="node-media">' +
+          (vidSrc ? '<video src="' + esc(vidSrc) + '" controls muted playsinline style="width:100%;height:100%;object-fit:cover"></video>'
+            : (imgSrc ? '<img src="' + esc(imgSrc) + '" alt="构图图">'
+            : '<div class="node-media-ph ph-dir">' + icon('cube') + '<span>3D 导演台 · UE素体</span><span style="opacity:.85;font-size:11px">' + kfc + ' 关键帧 · ' + durLbl + ' (0–60s)</span></div>')) +
+          '</div>';
+      } else if (n.type === 'audio') {
+        inner = n.output && n.output.kind === 'audio' && n.output.value
+          ? '<div class="node-audio-box"><audio controls src="' + esc(n.output.value) + '"></audio></div>'
+          : '<div class="node-prompt-box"><div class="node-prompt">' + esc(n.prompt || '点击编辑配音/音效提示词') + '</div></div>';
+      } else {
+        var mediaHtml = '';
+        if (n.output && n.output.kind === 'video' && n.output.value) mediaHtml = '<video src="' + esc(n.output.value) + '" controls muted></video>';
+        else if ((n.output && n.output.kind === 'image' && n.output.value) || n.outputImage) mediaHtml = '<img src="' + esc(n.output.value || n.outputImage) + '" alt="">';
+        else {
+          var ph = (n.config && n.config.ph) || (n.type === 'video' ? 'ph-vid' : 'ph-img');
+          var pill = (n.config && n.config.pill) || (n.type === 'video' ? '16:9 · 视频' : '16:9 · 图片');
+          mediaHtml = '<div class="node-media-ph ' + ph + '"><span class="node-media-pill">' + esc(pill) + '</span>' + icon(sp.icon) + '</div>';
         }
+        inner = '<div class="node-media">' + mediaHtml + '</div>' +
+          (n.prompt ? '<div class="node-prompt" style="-webkit-line-clamp:2">' + esc(n.prompt) + '</div>' : '');
       }
-    }
-    return { x: cx + board().nodes.length * 36, y: cy + board().nodes.length * 36 };
+
+      var foot = '';
+      if (n.type === 'director') {
+        foot = '<span class="executor-pill">双端口输出</span><button class="director-open-btn" data-act="director">打开导演台</button>';
+      } else {
+        foot = '<span class="executor-pill' + (isGem ? ' gem' : '') + '">' + esc(modelLabel) + '</span>' +
+          (n.type === 'video' ? '<button class="node-link-act" data-act="tail" title="提取尾帧存到共享素材库">提尾帧</button>' : '') +
+          '<button class="run-btn' + (runningNodes[n.id] ? ' running' : '') + '" data-act="run" title="运行 / 派活">' + icon(runningNodes[n.id] ? 'loader' : 'play') + '</button>';
+      }
+
+      var ports = '<span class="port port-in" data-port="in" title="输入端口"></span>';
+      if (n.type === 'director') {
+        ports += '<span class="port port-out-image" data-port="out-image" title="输出构图图"></span><span class="port-label port-label-image">构图</span>' +
+                 '<span class="port port-out-video" data-port="out-video" title="输出参考视频"></span><span class="port-label port-label-video">视频</span>';
+      } else {
+        ports += '<span class="port port-out" data-port="out" title="输出端口"></span>';
+      }
+
+      el.innerHTML =
+        '<div class="node-title-out"><span class="node-title-ico">' + icon(sp.icon) + '</span><span class="node-title-text">' + esc(n.title) + '</span><span class="node-badge ' + badgeCls + '">' + esc(badgeTxt) + '</span></div>' +
+        '<div class="node-card"><div class="node-body">' + inner + '</div><div class="node-foot">' + foot + '</div></div>' +
+        ports;
+      nodesLayer.appendChild(el);
+    });
+    hydrateIcons(nodesLayer);
   }
 
+  function renderEdges(temp) {
+    edgesSvg.innerHTML = '';
+    ep().edges.forEach(function (e) {
+      var a = nodeById(e.from), b = nodeById(e.to);
+      if (!a || !b) return;
+      var p1 = portPos(a, e.fromPort), p2 = portPos(b, e.toPort);
+      var dx = Math.max(54, Math.abs(p2.x - p1.x) * 0.48);
+      var d = 'M' + p1.x + ',' + p1.y + ' C' + (p1.x + dx) + ',' + p1.y + ' ' + (p2.x - dx) + ',' + p2.y + ' ' + p2.x + ',' + p2.y;
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('class', 'edge-path ' + (e.style || '') + (e.id === selectedEdgeId ? ' selected' : ''));
+      var hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      hit.setAttribute('d', d); hit.setAttribute('class', 'edge-hit'); hit.setAttribute('data-edge-id', e.id);
+      edgesSvg.appendChild(path); edgesSvg.appendChild(hit);
+      if (e.role) {
+        var tx = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        tx.setAttribute('x', (p1.x + p2.x) / 2); tx.setAttribute('y', (p1.y + p2.y) / 2 - 6);
+        tx.setAttribute('class', 'edge-role-label'); tx.textContent = e.role;
+        edgesSvg.appendChild(tx);
+      }
+    });
+    if (temp) {
+      var tp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      var dx2 = Math.max(40, Math.abs(temp.to.x - temp.from.x) * 0.45);
+      tp.setAttribute('d', 'M' + temp.from.x + ',' + temp.from.y + ' C' + (temp.from.x + dx2) + ',' + temp.from.y + ' ' + (temp.to.x - dx2) + ',' + temp.to.y + ' ' + temp.to.x + ',' + temp.to.y);
+      tp.setAttribute('class', 'edge-temp');
+      edgesSvg.appendChild(tp);
+    }
+  }
+
+  function drawMinimap() {
+    var cv = $('minimap'); if (!cv) return;
+    var ctx = cv.getContext('2d'), w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+    var nodes = ep().nodes; if (!nodes.length) return;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    nodes.forEach(function (n) { minX = Math.min(minX, n.x); minY = Math.min(minY, n.y); maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h); });
+    var spanX = Math.max(600, maxX - minX + 160), spanY = Math.max(400, maxY - minY + 160);
+    var sc = Math.min((w - 12) / spanX, (h - 12) / spanY);
+    var ox = (w - spanX * sc) / 2 - (minX - 80) * sc, oy = (h - spanY * sc) / 2 - (minY - 80) * sc;
+    var cmap = { text: '#3B82F6', image: '#16A34A', video: '#7C3AED', director: '#0891B2', audio: '#DB2777', script: '#EA580C', upload: '#D97706' };
+    nodes.forEach(function (n) {
+      ctx.fillStyle = cmap[n.type] || '#9CA3AF';
+      ctx.globalAlpha = n.id === selectedNodeId ? 1 : 0.6;
+      ctx.fillRect(ox + n.x * sc, oy + n.y * sc, Math.max(4, n.w * sc), Math.max(3, n.h * sc));
+    });
+    ctx.globalAlpha = 1;
+    var vr = vp.getBoundingClientRect();
+    var rx = ox + (-view.x / view.scale) * sc, ry = oy + (-view.y / view.scale) * sc;
+    ctx.strokeStyle = '#F97316'; ctx.lineWidth = 1.5;
+    ctx.strokeRect(rx, ry, (vr.width / view.scale) * sc, (vr.height / view.scale) * sc);
+  }
+
+  /* 节点增删改 / 连线 / 整理 */
   function addNode(type, opts) {
     opts = opts || {};
-    if (!opts.skipHistory) pushHistory();
-    var spec = NODE_TYPES[type];
-    var spot = (opts.x != null && opts.y != null && !overlaps(opts.x, opts.y, spec.w, spec.h))
-      ? { x: opts.x, y: opts.y }
-      : findEmptySpot(spec.w, spec.h, opts.x, opts.y);
-    var node = makeNode(type, spot.x, spot.y, opts.title, opts.prompt);
-    if (opts.executor) node.executor = opts.executor;
-    if (opts.output) node.output = opts.output;
-    if (opts.config) node.config = opts.config;
-    board().nodes.push(node);
-    renderNodes(); renderEdges(); drawMinimap(); save();
-    selectNode(node.id);
-    return node;
-  }
-
-  function duplicateNode(id) {
-    var src = nodeById(id);
-    if (!src) return;
+    var sp = NODE_TYPES[type] || NODE_TYPES.text;
+    var r = vp.getBoundingClientRect();
+    var x = opts.x != null ? opts.x : (-view.x + r.width / 2) / view.scale - sp.w / 2 + (Math.random() - 0.5) * 60;
+    var y = opts.y != null ? opts.y : (-view.y + r.height / 2) / view.scale - sp.h / 2 + (Math.random() - 0.5) * 50;
     pushHistory();
-    var copy = JSON.parse(JSON.stringify(src));
-    copy.id = uid('node');
-    copy.title = src.title + ' 副本';
-    copy.takes = copy.takes.map(function (t) { t.id = uid('take'); return t; });
-    var spot = findEmptySpot(copy.w, copy.h, src.x + 44, src.y + 44);
-    copy.x = Math.round(spot.x); copy.y = Math.round(spot.y);
-    board().nodes.push(copy);
-    renderNodes(); renderEdges(); drawMinimap(); save();
-    selectNode(copy.id);
-    toast('已复制节点');
+    var n = makeNode(type, x, y, opts.title, opts.prompt, opts.extra);
+    ep().nodes.push(n); selectedNodeId = n.id;
+    renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save();
+    return n;
   }
-
-  function deleteNode(id) {
-    var node = nodeById(id);
-    if (!node) return;
-    pushHistory();
-    var b = board();
-    b.nodes = b.nodes.filter(function (n) { return n.id !== id; });
-    b.edges = b.edges.filter(function (e) { return e.from !== id && e.to !== id; });
-    if (selectedNodeId === id) selectedNodeId = null;
-    if (editingNodeId === id) closeEditPanel();
-    renderNodes(); renderEdges(); renderSelectionBar(); drawMinimap(); save();
-    toast('已删除「' + node.title + '」（Ctrl+Z 可撤销）');
-  }
-
-  function deleteEdge(id) {
-    pushHistory();
-    board().edges = board().edges.filter(function (e) { return e.id !== id; });
-    if (selectedEdgeId === id) selectedEdgeId = null;
-    renderEdges(); renderSelectionBar(); save();
-    toast('已删除连线（Ctrl+Z 可撤销）');
-  }
-
-  function defaultRole(fromNode, fromPort, toNode) {
-    if (toNode.type === 'video') {
-      if (fromPort === 'out-video' || fromNode.type === 'video' || fromNode.output.kind === 'video') return '参考视频';
-      if (fromNode.type === 'image' || fromNode.type === 'director' || fromNode.output.kind === 'image') return '首帧';
-      return '参考图';
-    }
-    if (fromPort === 'out-image') return '构图';
-    if (fromPort === 'out-video') return '视频';
-    return '参考';
-  }
-
-  /* 连线：防自连、防重复 */
   function connect(fromId, fromPort, toId, toPort) {
-    if (fromId === toId) { toast('不能把节点连到自己'); return false; }
-    var from = nodeById(fromId), to = nodeById(toId);
-    if (!from || !to) return false;
-    var dup = board().edges.some(function (e) {
-      return e.from === fromId && e.fromPort === fromPort && e.to === toId && e.toPort === toPort;
-    });
-    if (dup) { toast('这条连线已经存在'); return false; }
+    if (fromId === toId) return toast('不能连到自己');
+    var e = ep();
+    if (e.edges.some(function (x) { return x.from === fromId && x.to === toId && x.fromPort === fromPort; })) return toast('已存在连线');
     pushHistory();
-    var edge = makeEdge(fromId, fromPort, toId, toPort, defaultRole(from, fromPort, to));
-    board().edges.push(edge);
-    pendingPort = null;
-    renderEdges(); markPendingPort(); save();
-    toast('已连线：' + from.title + ' → ' + to.title + (edge.role ? '（' + edge.role + '）' : ''));
-    if (editingNodeId === toId) openEditPanel(toId, true);
-    return true;
+    var fromN = nodeById(fromId);
+    var role = fromPort === 'out-video' ? '参考视频' : (fromN && fromN.type === 'image' ? '首帧' : (fromN && fromN.type === 'director' ? '构图' : '参考'));
+    e.edges.push(makeEdge(fromId, fromPort, toId, toPort, role, fromN && fromN.type === 'director' ? 'edge-director' : ''));
+    renderEdges(); save(); toast('已连线（' + role + '）');
   }
-
-  /* 整理布局：按连线拓扑分列排齐，可撤销 */
   function arrangeLayout() {
-    var b = board();
-    if (!b.nodes.length) { toast('画板是空的'); return; }
+    var cur = ep(), nodes = cur.nodes; if (!nodes.length) return;
     pushHistory();
-    var depth = {};
-    b.nodes.forEach(function (n) { depth[n.id] = 0; });
-    for (var iter = 0; iter < b.nodes.length; iter++) {
-      var changed = false;
-      b.edges.forEach(function (e) {
-        if (depth[e.to] < depth[e.from] + 1) { depth[e.to] = depth[e.from] + 1; changed = true; }
+    var depth = {}; nodes.forEach(function (n) { depth[n.id] = 0; });
+    for (var i = 0; i < nodes.length; i++) cur.edges.forEach(function (e) { if (depth[e.to] < depth[e.from] + 1) depth[e.to] = depth[e.from] + 1; });
+    var cols = {}; nodes.forEach(function (n) { (cols[depth[n.id]] = cols[depth[n.id]] || []).push(n); });
+    var x = 60;
+    Object.keys(cols).sort(function (a, b) { return a - b; }).forEach(function (k) {
+      var col = cols[k], y = 80, mw = 280;
+      col.forEach(function (n) { n.x = x; n.y = y; y += n.h + 64; mw = Math.max(mw, n.w); });
+      x += mw + 96;
+    });
+    renderNodes(); renderEdges(); fitAll(); save(); toast('已自动整理布局');
+  }
+
+  /* 选中条（视频节点展示标准全套快捷操作条：保存素材 / 提首尾帧 / 提取音轨 / 分离音视频 / 截取片段 / 超分 / 替换） */
+  function extractEdgeFrame(node, which) {
+    var p = proj(), curEp = ep();
+    var isFirst = which === 'first';
+    var addAsset = function (dataUrl) {
+      p.assets.unshift({
+        id: uid('a'), kind: 'image', isTail: !isFirst,
+        name: curEp.name.split('·')[0].trim() + ' · ' + node.title + (isFirst ? ' 首帧' : ' 尾帧'),
+        from: curEp.name, epName: curEp.name, ph: isFirst ? 'ph-img' : 'ph-tail', value: dataUrl || null, createdAt: Date.now()
       });
-      if (!changed) break;
+      renderWorkspace(); save();
+      toast((isFirst ? '首帧' : '尾帧') + '已归档至「' + p.name + '」共享素材库');
+    };
+    if (node.output && node.output.kind === 'video' && node.output.value) {
+      var v = document.createElement('video');
+      v.crossOrigin = 'anonymous'; v.muted = true; v.src = node.output.value;
+      v.onloadedmetadata = function () { v.currentTime = isFirst ? Math.min(0.05, v.duration || 0) : Math.max(0, (v.duration || 1) - 0.1); };
+      v.onseeked = function () {
+        try {
+          var c = document.createElement('canvas'); c.width = v.videoWidth || 1280; c.height = v.videoHeight || 720;
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+          addAsset(c.toDataURL('image/png'));
+        } catch (err) { addAsset(null); }
+      };
+      v.onerror = function () { addAsset(null); };
+    } else {
+      addAsset(node.outputImage || null);
     }
-    var columns = {};
-    b.nodes.slice().sort(function (a, c) { return a.y - c.y; }).forEach(function (n) {
-      var d = depth[n.id];
-      (columns[d] = columns[d] || []).push(n);
-    });
-    var startX = 60, gapX = 130, gapY = 70;
-    Object.keys(columns).sort(function (a, c) { return a - c; }).forEach(function (d) {
-      var col = columns[d];
-      var colW = Math.max.apply(null, col.map(function (n) { return n.w; }));
-      var y = 80;
-      col.forEach(function (n) {
-        n.x = startX; n.y = y;
-        y += n.h + gapY;
-      });
-      startX += colW + gapX;
-    });
-    renderNodes(); renderEdges(); save();
-    fitAll();
-    toast('已整理布局（Ctrl+Z 可撤销）');
+  }
+  function extractTailFrame(node) { return extractEdgeFrame(node, 'last'); }
+
+  function dispatchVideoAction(node, action, label) {
+    var sheet = {
+      任务单版本: 1,
+      标准规范: 'docs/STANDARD.md',
+      动作: action,
+      动作说明: label,
+      项目: proj().name,
+      分集: ep().name,
+      节点ID: node.id,
+      节点标题: node.title,
+      提示词: node.prompt || '',
+      生成时间: new Date().toISOString(),
+      执行说明: action === 'upscale'
+        ? '前端占位钩子：由 Muse 调用超分模型（HD/4K）处理该节点视频后回填。'
+        : '由 Muse 后端调用 FFmpeg / 模型完成「' + label + '」并回填至当前画布。'
+    };
+    var blob = new Blob([JSON.stringify(sheet, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '视频任务单-' + action + '-' + node.title + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+    state.tasks.unshift({ id: uid('t'), title: node.title + ' · ' + label, status: 'queued', note: '已生成标准任务单交 Muse 执行', time: Date.now() });
+    renderSidebar(); save();
+    toast('已生成「' + label + '」标准任务单（由 Muse 调模型/FFmpeg 执行）');
   }
 
-  /* ================= 多画板 ================= */
-  function newBoard() {
-    pushHistory();
-    var b = { id: uid('board'), name: '画板 ' + (state.boards.length + 1), nodes: [], edges: [] };
-    state.boards.push(b);
-    state.activeBoardId = b.id;
-    selectedNodeId = null; selectedEdgeId = null; closeEditPanel();
-    renderAll(); save();
-    toast('已新建「' + b.name + '」');
-  }
-  function renameBoard() {
-    var b = board();
-    var name = window.prompt('画板名称', b.name);
-    if (name == null) return;
-    name = name.trim();
-    if (!name) { toast('名称不能为空'); return; }
-    pushHistory();
-    b.name = name;
-    renderBoardSelect(); save();
-    toast('已改名为「' + name + '」');
-  }
-  function deleteBoard() {
-    if (state.boards.length <= 1) { toast('至少保留一个画板'); return; }
-    var b = board();
-    if (!window.confirm('删除画板「' + b.name + '」？其中 ' + b.nodes.length + ' 个节点会一起删除（可 Ctrl+Z 撤销）。')) return;
-    pushHistory();
-    state.boards = state.boards.filter(function (x) { return x.id !== b.id; });
-    state.activeBoardId = state.boards[0].id;
-    selectedNodeId = null; selectedEdgeId = null; closeEditPanel();
-    renderAll(); fitAll(); save();
-    toast('已删除画板「' + b.name + '」');
-  }
-  function switchBoard(id) {
-    if (!state.boards.some(function (b) { return b.id === id; })) return;
-    state.activeBoardId = id;
-    selectedNodeId = null; selectedEdgeId = null; pendingPort = null; closeEditPanel();
-    renderAll(); fitAll(); save();
-  }
-
-/* ================= 素材沉淀 ================= */
-function sedimentAsset(node, kind, value, sourceLabel) {
-if (!kind ||!value) return;
-var exists = state.assets.some(function (a) { return a.value === value && a.nodeId === node.id;});
-if (exists) return;
-state.assets.unshift({
-id: uid('asset'), kind: kind, value: value,
-name: node.title + ' · ' + (KIND_LABELS[kind] || kind),
-nodeId: node.id, boardId: board().id,
-source: sourceLabel || NODE_TYPES[node.type].name + '节点产物',
-createdAt: Date.now()
-});
-if (state.assets.length > 120) state.assets = state.assets.slice(0, 120);
-}
-
-/* ================= 运行 / 执行器 ================= */
-function nodeOutputForInput(node) {
-if (node.output && node.output.value) return { kind: node.output.kind, value: node.output.value};
-if (node.type === 'director' && node.outputImage) return { kind: 'image', value: node.outputImage};
-if (node.type === 'director' && node.outputVideo) return { kind: 'video', value: node.outputVideo};
-if (node.prompt) return { kind: 'text', value: node.prompt};
-return { kind: 'text', value: ''};
-}
-function collectInputs(node) {
-return board().edges
-.filter(function (e) { return e.to === node.id;})
-.map(function (e) {
-var from = nodeById(e.from);
-if (!from) return null;
-var out = nodeOutputForInput(from);
-return { fromTitle: from.title, role: e.role || '参考', kind: out.kind, value: out.value};
-})
-.filter(Boolean);
-}
-
-/* 执行器文件未加载时的本地演示兜底（正式接口仍是 window.Executors.run） */
-function localDemoRun(task) {
-return new Promise(function (resolve) {
-setTimeout(function () {
-var prompt = task.prompt || task.title;
-if (task.nodeType === 'image' || task.nodeType === 'director') {
-var c = document.createElement('canvas');
-c.width = 960; c.height = 540;
-var ctx = c.getContext('2d');
-var grad = ctx.createLinearGradient(0, 0, 960, 540);
-grad.addColorStop(0, '#F6F2EA'); grad.addColorStop(1, '#E85D2A');
-ctx.fillStyle = grad; ctx.fillRect(0, 0, 960, 540);
-ctx.fillStyle = 'rgba(255,255,255,.92)';
-ctx.font = '700 34px sans-serif';
-ctx.fillText('本地演示图', 48, 90);
-ctx.font = '24px sans-serif';
-wrapText(ctx, prompt, 48, 150, 860, 36, 6);
-resolve({ status: 'done', note: '本地演示生成（执行器文件未加载）', outputs: { imageDataUrl: c.toDataURL('image/png')}});
-} else if (task.nodeType === 'video') {
-resolve({ status: 'done', note: '本地演示：视频需接入执行器生成，此为占位说明', outputs: { text: '视频提示词已组装：\n' + prompt + '\n输入：' + task.inputs.map(function (i) { return i.role + '←' + i.fromTitle;}).join('、')}});
-} else if (task.nodeType === 'audio') {
-resolve({ status: 'done', note: '本地演示：音频需接入执行器生成', outputs: { text: '配音文案：\n' + prompt}});
-} else {
-resolve({ status: 'done', note: '本地演示生成（执行器文件未加载）', outputs: { text: '' + task.title + '\n\n' + prompt + (task.inputs.length? '\n\n参考输入：' + task.inputs.map(function (i) { return i.role + '←' + i.fromTitle;}).join('、'): '')}});
-}
-}, 900);
-});
-}
-function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
-var chars = String(text).split(''), line = '', lines = 0;
-for (var i = 0; i < chars.length && lines < maxLines; i++) {
-if (ctx.measureText(line + chars[i]).width > maxWidth) {
-ctx.fillText(line, x, y); y += lineHeight; line = chars[i]; lines++;
-} else line += chars[i];
-}
-if (line && lines < maxLines) ctx.fillText(line, x, y);
-}
-
-function pickOutput(node, outputs) {
-outputs = outputs || {};
-if (node.type === 'video' && outputs.videoUrl) return { kind: 'video', value: outputs.videoUrl};
-if (node.type === 'audio' && outputs.audioUrl) return { kind: 'audio', value: outputs.audioUrl};
-if (node.type === 'image' && outputs.imageDataUrl) return { kind: 'image', value: outputs.imageDataUrl};
-if (outputs.imageDataUrl) return { kind: 'image', value: outputs.imageDataUrl};
-if (outputs.videoUrl) return { kind: 'video', value: outputs.videoUrl};
-if (outputs.audioUrl) return { kind: 'audio', value: outputs.audioUrl};
-if (outputs.text) return { kind: 'text', value: outputs.text};
-return { kind: null, value: null};
-}
-
-function runNode(nodeId) {
-var found = findNodeAnyBoard(nodeId);
-if (!found) return;
-var node = found.node;
-if (runningNodes[nodeId]) { toast('该节点正在运行'); return;}
-if (node.type === 'upload' &&!node.output.value) {
-toast('上传节点请先选择文件');
-selectNode(nodeId); openEditPanel(nodeId);
-return;
-}
-if (node.type === 'director') { openDirector(node); return;}
-
-var task = {
-id: uid('task'), boardId: found.board.id, nodeId: node.id,
-nodeType: node.type, title: node.title, prompt: node.prompt,
-executor: node.executor, inputs: collectInputs(node)
-};
-var taskRecord = {
-id: task.id, boardId: task.boardId, nodeId: node.id, nodeType: node.type,
-title: node.title, executor: node.executor,
-status: 'running', note: '已提交给' + executorName(node.executor),
-createdAt: Date.now(), finishedAt: null
-};
-state.tasks.unshift(taskRecord);
-if (state.tasks.length > 80) state.tasks = state.tasks.slice(0, 80);
-runningNodes[nodeId] = true;
-renderNodes(); renderPanel(); save();
-toast('已提交运行：' + node.title + '（' + executorName(node.executor) + '）');
-
-var runPromise;
-try {
-if (window.Executors && typeof window.Executors.run === 'function') {
-runPromise = window.Executors.run(task);
-} else {
-runPromise = localDemoRun(task);
-}
-} catch (err) {
-runPromise = Promise.resolve({ status: 'failed', note: '执行器异常：' + (err && err.message? err.message: err), outputs: {}});
-}
-
-Promise.resolve(runPromise).then(function (result) {
-result = result || { status: 'failed', note: '执行器无返回', outputs: {}};
-delete runningNodes[nodeId];
-taskRecord.finishedAt = Date.now();
-taskRecord.note = result.note || '';
-
-var output = pickOutput(node, result.outputs);
-var take = {
-id: uid('take'), createdAt: Date.now(), executor: node.executor,
-status: result.status, note: result.note || '',
-output: output
-};
-node.takes.unshift(take);
-
-if (result.status === 'done') {
-taskRecord.status = 'done';
-if (output.value) {
-node.output = output;
-node.currentTakeId = take.id;
-node.evalStatus = 'pending';
-node.evalNote = '';
-sedimentAsset(node, output.kind, output.value);
-}
-toast('运行完成：' + node.title + '，产物已回填，待评估');
-} else if (result.status === 'queued') {
-taskRecord.status = 'queued';
-toast('已排队：' + node.title + (result.note? '（' + result.note + '）': ''));
-} else {
-taskRecord.status = 'failed';
-toast('运行失败：' + node.title + (result.note? '（' + result.note + '）': ''));
-}
-renderNodes(); renderPanel(); save();
-if (editingNodeId === nodeId) openEditPanel(nodeId, true);
-}).catch(function (err) {
-delete runningNodes[nodeId];
-taskRecord.status = 'failed';
-taskRecord.finishedAt = Date.now();
-taskRecord.note = '执行失败：' + (err && err.message? err.message: err);
-node.takes.unshift({
-id: uid('take'), createdAt: Date.now(), executor: node.executor,
-status: 'failed', note: taskRecord.note, output: { kind: null, value: null}
-});
-renderNodes(); renderPanel(); save();
-toast('运行失败：' + node.title);
-});
-}
-
-/* ================= 上传文件 ================= */
-function pickFileForNode(nodeId) {
-uploadTargetNodeId = nodeId;
-var input = $('globalFileInput');
-input.value = '';
-input.click();
-}
-$('globalFileInput').addEventListener('change', function (e) {
-var file = e.target.files && e.target.files[0];
-var node = uploadTargetNodeId? nodeById(uploadTargetNodeId): null;
-if (!file ||!node) return;
-var kind = file.type.indexOf('image/') === 0? 'image'
-: file.type.indexOf('video/') === 0? 'video'
-: file.type.indexOf('audio/') === 0? 'audio': null;
-if (!kind) { toast('只支持图片 / 视频 / 音频文件'); return;}
-var sizeMB = file.size / 1024 / 1024;
-if (sizeMB > 3) {
-toast('文件 ' + sizeMB.toFixed(1) + 'MB 较大，将存为 dataURL，可能超过浏览器本地存储上限');
-}
-var reader = new FileReader();
-reader.onload = function () {
-pushHistory();
-node.output = { kind: kind, value: reader.result};
-node.title = file.name.replace(/\.[^.]+$/, '') || node.title;
-var take = {
-id: uid('take'), createdAt: Date.now(), executor: node.executor,
-status: 'done', note: '本地上传 ' + file.name + '（' + sizeMB.toFixed(2) + 'MB）',
-output: node.output
-};
-node.takes.unshift(take);
-node.currentTakeId = take.id;
-sedimentAsset(node, kind, reader.result, '上传文件');
-renderNodes(); renderPanel(); save();
-if (editingNodeId === node.id) openEditPanel(node.id, true);
-toast('已上传：' + file.name);
-};
-reader.onerror = function () { toast('文件读取失败');};
-reader.readAsDataURL(file);
-});
-
-/* ================= 导演台 ================= */
-function openDirector(node) {
-if (!window.DirectorStage || typeof window.DirectorStage.open!== 'function') {
-toast('导演台未加载（src/director.js），暂时打不开');
-return;
-}
-window.DirectorStage.open(node, {
-onExport: function (result) {
-result = result || {};
-pushHistory();
-if (result.scene!= null) {
-node.config = node.config || {};
-node.config.director = (typeof result.scene === 'object')
-? Object.assign({}, node.config.director || {}, result.scene)
-: Object.assign({}, node.config.director || {}, { scene: result.scene});
-}
-if (result.videoFormat) {
-node.config = node.config || {};
-node.config.director = node.config.director || {};
-node.config.director.videoFormat = result.videoFormat;
-}
-if (result.cameraPrompt) node.prompt = result.cameraPrompt;
-if (result.imageDataUrl) {
-node.outputImage = result.imageDataUrl;
-node.output = { kind: 'image', value: result.imageDataUrl};
-sedimentAsset(node, 'image', result.imageDataUrl, '导演台构图导出');
-}
-if (result.videoUrl) {
-node.outputVideo = result.videoUrl;
-if (!result.imageDataUrl) node.output = { kind: 'video', value: result.videoUrl};
-sedimentAsset(node, 'video', result.videoUrl, '导演台视频导出');
-}
-var take = {
-id: uid('take'), createdAt: Date.now(), executor: node.executor,
-status: 'done', note: '导演台导出' + (result.cameraPrompt? '：' + result.cameraPrompt: ''),
-output: node.output
-};
-node.takes.unshift(take);
-node.currentTakeId = take.id;
-node.evalStatus = 'pending';
-renderNodes(); renderPanel(); save();
-if (editingNodeId === node.id) openEditPanel(node.id, true);
-toast('导演台已导出，构图 / 视频已回填并沉淀到素材');
-},
-onSave: function (scene) {
-node.config = node.config || {};
-node.config.director = Object.assign({}, node.config.director || {}, scene || {});
-renderNodes(); save();
-}
-});
-}
-
-  /* ================= 编辑面板（底部居中 560px） ================= */
-  function takeThumbHTML(take) {
-    var out = take.output || {};
-    if (out.kind === 'image' && out.value) return '<img src="' + esc(out.value) + '" alt="">';
-    if (out.kind === 'video' && out.value) return '<video src="' + esc(out.value) + '" muted preload="metadata"></video>';
-    var iconName = out.kind === 'audio' ? 'audio' : 'text';
-    return icon(iconName);
+  function renderSelectionBar() {
+    var bar = $('selectionBar');
+    var n = selectedNodeId ? nodeById(selectedNodeId) : null;
+    if (!n && !selectedEdgeId) { bar.hidden = true; return; }
+    bar.hidden = false;
+    if (selectedEdgeId && !n) {
+      bar.innerHTML = '<span class="selection-name">已选连线</span><button class="danger" id="selDelEdge">删除连线</button>';
+      $('selDelEdge').onclick = function () { pushHistory(); ep().edges = ep().edges.filter(function (e) { return e.id !== selectedEdgeId; }); selectedEdgeId = null; renderEdges(); renderSelectionBar(); save(); };
+      return;
+    }
+    if (n.type === 'video') {
+      bar.innerHTML =
+        '<button id="vaSave">保存到素材库</button>' +
+        '<button id="vaFirst">提首帧</button>' +
+        '<button id="vaLast">提尾帧</button>' +
+        '<button id="vaAudio">提取音轨</button>' +
+        '<button id="vaSplit">分离音视频</button>' +
+        '<button id="vaTrim">截取片段</button>' +
+        '<button class="primary" id="vaUp">超分 HD</button>' +
+        '<button id="vaRepl">替换视频</button>' +
+        '<button id="selEdit">编辑</button>' +
+        '<button class="danger" id="selDel">删</button>';
+      $('vaSave').onclick = function () {
+        proj().assets.unshift({ id: uid('a'), kind: 'video', isTail: false, name: n.title, from: ep().name, epName: ep().name, ph: 'ph-vid', value: (n.output && n.output.value) || n.outputVideo || null, createdAt: Date.now() });
+        renderWorkspace(); save(); toast('已保存到项目共享素材库');
+      };
+      $('vaFirst').onclick = function () { extractEdgeFrame(n, 'first'); };
+      $('vaLast').onclick = function () { extractEdgeFrame(n, 'last'); };
+      $('vaAudio').onclick = function () { dispatchVideoAction(n, 'extract-audio', '提取音轨'); };
+      $('vaSplit').onclick = function () { dispatchVideoAction(n, 'split-av', '分离音视频'); };
+      $('vaTrim').onclick = function () { dispatchVideoAction(n, 'trim-clip', '截取片段'); };
+      $('vaUp').onclick = function () { dispatchVideoAction(n, 'upscale', '超分 HD/4K'); };
+      $('vaRepl').onclick = function () { uploadTargetNodeId = n.id; $('globalFileInput').click(); };
+      $('selEdit').onclick = function () { openEditPanel(n.id); };
+      $('selDel').onclick = function () { pushHistory(); var e = ep(); e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; }); e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; }); selectedNodeId = null; closeEditPanel(); renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save(); };
+      return;
+    }
+    bar.innerHTML = '<span class="selection-name">' + esc(n.title) + '</span>' +
+      '<button class="primary" id="selEdit">' + (n.type === 'director' ? '打开导演台' : '编辑') + '</button>' +
+      '<button id="selDup">复制</button>' +
+      '<button class="danger" id="selDel">删除</button>';
+    $('selEdit').onclick = function () { if (n.type === 'director') openDirectorForNode(n); else openEditPanel(n.id); };
+    $('selDup').onclick = function () { pushHistory(); var c = JSON.parse(JSON.stringify(n)); c.id = uid('n'); c.x += 36; c.y += 36; c.title += ' 副本'; ep().nodes.push(c); selectedNodeId = c.id; renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); save(); };
+    $('selDel').onclick = function () { pushHistory(); var e = ep(); e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; }); e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; }); selectedNodeId = null; closeEditPanel(); renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save(); };
   }
 
-  function openEditPanel(nodeId, keepHistory) {
-    var node = nodeById(nodeId);
-    if (!node) return;
-    if (!keepHistory && editingNodeId !== nodeId) pushHistory(); /* 本次编辑整体可撤销 */
+  /* 节点编辑浮层 / 移动端抽屉 (W07 / M07) */
+  function openEditPanel(nodeId) {
+    var n = nodeById(nodeId); if (!n) return;
     editingNodeId = nodeId;
-    selectNode(nodeId);
-    var spec = NODE_TYPES[node.type];
+    var panel = $('editPanel'); panel.hidden = false;
+    var incoming = ep().edges.filter(function (e) { return e.to === nodeId; });
+    var inHtml = incoming.length ? incoming.map(function (e) {
+      var fn = nodeById(e.from);
+      var opts = INPUT_ROLES.map(function (r) { return '<option' + (e.role === r ? ' selected' : '') + '>' + r + '</option>'; }).join('');
+      return '<div class="input-role-row"><span class="from-title">' + esc(fn ? fn.title : '上游') + '</span><select data-edge-role="' + esc(e.id) + '">' + opts + '</select></div>';
+    }).join('') : '<div class="muted-sm">暂无连入节点，拖上游端口到这里即可连线。</div>';
 
-    var executorOptions = executorList().map(function (ex) {
-      return '<option value="' + esc(ex.id) + '"' + (ex.id === node.executor ? ' selected' : '') + '>' + esc(ex.name) + '</option>';
-    }).join('');
-    var evalOptions = Object.keys(EVAL_LABELS).map(function (k) {
-      return '<option value="' + k + '"' + (k === node.evalStatus ? ' selected' : '') + '>' + EVAL_LABELS[k] + '</option>';
-    }).join('');
-
-    /* 视频节点：连入来源角色（首帧/尾帧/参考图/参考视频）可切换 */
-    var inputsHTML = '';
-    var incoming = board().edges.filter(function (e) { return e.to === node.id; });
-    if (node.type === 'video') {
-      inputsHTML = '<label class="field-label">连入来源与角色</label>' + (incoming.length
-        ? incoming.map(function (e) {
-            var from = nodeById(e.from);
-            var opts = VIDEO_ROLES.map(function (r) {
-              return '<option value="' + r + '"' + (r === e.role ? ' selected' : '') + '>' + r + '</option>';
-            }).join('');
-            return '<div class="input-role-row"><span class="from-title">' + esc(from ? from.title : '（已删除）') + '</span>' +
-              '<select data-role-edge="' + e.id + '" aria-label="输入角色">' + opts + '</select></div>';
-          }).join('')
-        : '<p class="panel-tip">暂无连入。把图片 / 导演台的输出端口拖到本节点左侧端口，即可指定首帧、尾帧、参考图或参考视频。</p>');
-    } else if (incoming.length) {
-      inputsHTML = '<label class="field-label">连入来源</label><p class="panel-tip">' +
-        incoming.map(function (e) {
-          var from = nodeById(e.from);
-          return esc(from ? from.title : '') + (e.role ? '（' + esc(e.role) + '）' : '');
-        }).join('、') + '</p>';
-    }
-
-    var uploadHTML = '';
-    if (node.type === 'upload') {
-      uploadHTML = '<label class="field-label">上传文件</label>' +
-        '<button class="upload-drop type-upload" id="editPickFile">' + icon('upload') +
-        '<span>' + (node.output.value ? '重新选择文件' : '点击选择图片 / 视频 / 音频') + '</span></button>' +
-        '<p class="upload-size-tip">文件以 dataURL 存在浏览器本地（localStorage）。建议单个文件小于 3MB，过大可能存不下；大视频请改用链接型执行器产物。</p>';
-    }
-    var directorHTML = '';
-    if (node.type === 'director') {
-      directorHTML = '<label class="field-label">导演台</label>' +
-        '<button class="btn btn-ghost btn-block" id="editOpenDirector">' + icon('director') + '<span>打开导演台</span></button>' +
-        '<p class="upload-size-tip">在导演台里摆场景与机位，导出后构图 / 视频自动回填本节点并沉淀到素材。右侧双端口：上「构图」、下「视频」。</p>';
-    }
-
-    var takesHTML = '<label class="field-label">多 Take（每次运行追加，可选为当前产物）</label>' + (node.takes.length
-      ? '<div class="take-list">' + node.takes.map(function (take, idx) {
-          var isCurrent = take.id === node.currentTakeId;
-          return '<div class="take-item' + (isCurrent ? ' current' : '') + '">' +
-            '<span class="take-thumb">' + takeThumbHTML(take) + '</span>' +
-            '<span class="take-main"><strong>Take ' + (node.takes.length - idx) + '</strong> · ' +
-              esc(TASK_LABELS[take.status] || take.status) + ' · ' + esc(executorName(take.executor)) + ' · ' + fmtTime(take.createdAt) +
-              '<div class="take-note">' + esc(take.note || (take.output && take.output.kind ? KIND_LABELS[take.output.kind] + '产物' : '无产物')) + '</div></span>' +
-            (take.output && take.output.value
-              ? '<button class="mini-btn' + (isCurrent ? ' primary' : '') + '" data-take="' + take.id + '">' + (isCurrent ? '当前产物' : '设为当前') + '</button>'
-              : '') +
-          '</div>';
-        }).join('') + '</div>'
-      : '<p class="panel-tip">还没有 Take。点「运行」后，每次产物都会追加到这里。</p>');
-
-    editPanel.className = 'edit-panel type-' + node.type;
-    editPanel.innerHTML =
-      '<div class="edit-head"><span class="node-type-tag">' + icon(spec.icon) + '<span>' + spec.name + '节点</span></span>' +
-      '<h3>' + esc(node.title) + '</h3>' +
-      '<button class="icon-btn" id="editCloseBtn" aria-label="关闭编辑">' + icon('x') + '</button></div>' +
-      '<label class="field-label" for="editTitle">标题</label>' +
-      '<input id="editTitle" class="text-input" type="text" value="' + esc(node.title) + '">' +
-      '<label class="field-label" for="editPrompt">提示词</label>' +
-      '<textarea id="editPrompt" class="text-input" rows="4" placeholder="写清想要什么：主体、场景、动作、光线、时长、比例…">' + esc(node.prompt) + '</textarea>' +
-      '<div class="edit-grid"><div>' +
-        '<label class="field-label" for="editExecutor">执行器</label>' +
-        '<select id="editExecutor" class="select-input">' + executorOptions + '</select>' +
-      '</div><div>' +
-        '<label class="field-label" for="editEval">自评估状态</label>' +
-        '<select id="editEval" class="select-input">' + evalOptions + '</select>' +
-      '</div></div>' +
-      '<label class="field-label" for="editEvalNote">评估一句话</label>' +
-      '<input id="editEvalNote" class="text-input" type="text" placeholder="例如：构图对了，猫的脸有点糊" value="' + esc(node.evalNote) + '">' +
-      inputsHTML + uploadHTML + directorHTML + takesHTML +
+    var modelOpts = MODEL_HINTS.map(function (m) { return '<option value="' + m.id + '"' + (n.executor === m.id ? ' selected' : '') + '>' + m.label + '</option>'; }).join('');
+    panel.innerHTML =
+      '<div class="edit-head"><h3>' + esc(n.title) + '</h3><button class="icon-btn" id="edClose">' + icon('x') + '</button></div>' +
+      '<div class="edit-grid">' +
+        '<div><label class="field-label">节点标题</label><input class="text-input" id="edTitle" value="' + esc(n.title) + '"></div>' +
+        '<div><label class="field-label">执行通道</label><select class="select-input" id="edExec">' + modelOpts + '</select></div>' +
+      '</div>' +
+      '<label class="field-label">提示词 / 导演说明（写清景别、物理动作、光线）</label>' +
+      '<textarea class="text-input" id="edPrompt" rows="3">' + esc(n.prompt) + '</textarea>' +
+      '<label class="field-label">上游输入角色</label>' + inHtml +
+      '<div class="eval-box"><strong style="font-size:12px">AI 五步自检（身份 / 人数 / 肢体 / 道具 / 连续性）</strong>' +
+        '<div class="eval-box-row">' +
+          '<button class="eval-btn ok' + (n.evalStatus === 'passed' ? ' active' : '') + '" id="evPass">✓ 自检通过</button>' +
+          '<button class="eval-btn bad' + (n.evalStatus === 'rejected' ? ' active' : '') + '" id="evReject">✕ 打回并记入经验账</button>' +
+          (n.type === 'video' ? '<button class="eval-btn" id="evTail">★ 截取尾帧入共享库</button>' : '') +
+        '</div>' +
+      '</div>' +
       '<div class="edit-actions">' +
-        '<button class="btn btn-ghost" id="editCopyBtn">' + icon('copy') + '<span>复制</span></button>' +
-        '<button class="btn btn-ghost" id="editDeleteBtn" style="color:var(--reject)">' + icon('trash') + '<span>删除</span></button>' +
-        '<button class="btn btn-primary" id="editRunBtn">' + icon('play') + '<span>' + (node.type === 'director' ? '打开导演台' : '运行') + '</span></button>' +
+        '<button class="btn btn-ghost" id="edClose2">完成</button>' +
+        (n.type === 'upload' ? '<button class="btn btn-ghost" id="edUpload">上传本地文件</button>' : '') +
+        '<button class="btn btn-brand" id="edRun">' + icon('play') + '<span>' + (n.executor === 'local-demo' ? '本地演示运行' : '生成派活任务单') + '</span></button>' +
       '</div>';
-    editPanel.hidden = false;
-    renderSelectionBar();
 
-    /* 字段即改即存；只更新对应卡片文字，不整页重渲染（避免丢焦点 / 视频重置） */
-    function refreshCardText() {
-      var el = nodesLayer.querySelector('.node[data-node-id="' + node.id + '"]');
-      if (!el) return;
-      var titleEl = el.querySelector('.node-title-text');
-      if (titleEl) titleEl.textContent = node.title;
-      var promptEl = el.querySelector('.node-prompt');
-      if (promptEl) promptEl.textContent = node.prompt || '（未填写提示词，双击编辑）';
-      var head = editPanel.querySelector('.edit-head h3');
-      if (head) head.textContent = node.title;
-    }
-    $('editTitle').addEventListener('input', function (e) { node.title = e.target.value; refreshCardText(); save(); });
-    $('editPrompt').addEventListener('input', function (e) { node.prompt = e.target.value; refreshCardText(); save(); });
-    $('editEvalNote').addEventListener('input', function (e) { node.evalNote = e.target.value; save(); });
-    $('editExecutor').addEventListener('change', function (e) {
-      node.executor = e.target.value;
-      renderNodes(); save();
-      toast('执行器已切换为「' + executorName(node.executor) + '」');
-    });
-    $('editEval').addEventListener('change', function (e) {
-      node.evalStatus = e.target.value;
-      /* 打回同步到任务队列；改回通过 / 待评估则恢复完成 */
-      for (var i = 0; i < state.tasks.length; i++) {
-        if (state.tasks[i].nodeId === node.id && (state.tasks[i].status === 'done' || state.tasks[i].status === 'rejected')) {
-          state.tasks[i].status = node.evalStatus === 'rejected' ? 'rejected' : 'done';
-          if (node.evalNote) state.tasks[i].note = node.evalNote;
-          break;
-        }
-      }
-      renderNodes(); renderPanel(); save();
-      toast('自评估：' + EVAL_LABELS[node.evalStatus]);
-    });
-    editPanel.querySelectorAll('[data-role-edge]').forEach(function (sel) {
-      sel.addEventListener('change', function () {
-        var edge = board().edges.filter(function (e) { return e.id === sel.getAttribute('data-role-edge'); })[0];
-        if (!edge) return;
-        edge.role = sel.value;
-        renderEdges(); save();
-        toast('输入角色已改为「' + sel.value + '」');
-      });
-    });
-    editPanel.querySelectorAll('[data-take]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var take = node.takes.filter(function (t) { return t.id === btn.getAttribute('data-take'); })[0];
-        if (!take || !take.output.value) return;
-        node.output = take.output;
-        node.currentTakeId = take.id;
-        if (node.type === 'director') {
-          if (take.output.kind === 'image') node.outputImage = take.output.value;
-          if (take.output.kind === 'video') node.outputVideo = take.output.value;
-        }
-        renderNodes(); save();
-        openEditPanel(node.id, true);
-        toast('已切换当前产物');
-      });
-    });
-    $('editCloseBtn').addEventListener('click', closeEditPanel);
-    $('editCopyBtn').addEventListener('click', function () { closeEditPanel(); duplicateNode(node.id); });
-    $('editDeleteBtn').addEventListener('click', function () { deleteNode(node.id); });
-    $('editRunBtn').addEventListener('click', function () { runNode(node.id); });
-    var pickBtn = $('editPickFile');
-    if (pickBtn) pickBtn.addEventListener('click', function () { pickFileForNode(node.id); });
-    var dirBtn = $('editOpenDirector');
-    if (dirBtn) dirBtn.addEventListener('click', function () { openDirector(node); });
-  }
-
-  function closeEditPanel() {
-    editingNodeId = null;
-    editPanel.hidden = true;
-    editPanel.innerHTML = '';
-    renderSelectionBar();
-  }
-
-/* ================= 左侧面板四页签 ================= */
-function renderPanel() {
-document.querySelectorAll('.panel-tab').forEach(function (tab) {
-tab.classList.toggle('active', tab.getAttribute('data-tab') === activeTab);
-});
-document.querySelectorAll('.dock-btn').forEach(function (btn) {
-var d = btn.getAttribute('data-dock');
-btn.classList.toggle('active',
-(d === activeTab && (window.innerWidth > 760 || leftPanel.classList.contains('open'))) ||
-(d === 'assistant' && assistantPanel.classList.contains('open')));
-});
-if (activeTab === 'nodes') renderNodesTab();
-else if (activeTab === 'assets') renderAssetsTab();
-else if (activeTab === 'prompts') renderPromptsTab();
-else renderTasksTab();
-}
-
-function renderNodesTab() {
-panelContent.innerHTML =
-'<p class="panel-section-title">添加节点</p>' +
-'<p class="panel-tip">点击添加，自动找空位不重叠。单击节点只选中，双击打开编辑；拖右侧端口到目标左侧端口连线。</p>' +
-'<div class="type-add-list">' + TYPE_ORDER.map(function (type) {
-var spec = NODE_TYPES[type];
-return '<button class="type-add-btn type-' + type + '" data-add-node="' + type + '">' +
-'<span class="type-add-icon">' + icon(spec.icon) + '</span>' +
-'<span class="type-add-text"><span class="type-add-name">' + spec.name + '节点</span>' +
-'<span class="type-add-desc">' + spec.desc + '</span></span>' +
-'<span class="type-add-plus">' + icon('plus') + '</span></button>';
-}).join('') + '</div>' +
-'<p class="panel-section-title" style="margin-top:20px">快捷操作</p>' +
-'<div style="display:flex;flex-direction:column;gap:8px">' +
-'<button class="btn btn-ghost btn-block" data-panel-action="arrange">' + icon('arrange') + '<span>整理布局</span></button>' +
-'<button class="btn btn-ghost btn-block" data-panel-action="fit">' + icon('fit') + '<span>适应全部节点</span></button>' +
-'<button class="btn btn-ghost btn-block" data-panel-action="assistant">' + icon('sparkles') + '<span>画布助手生成流水线</span></button>' +
-'</div>';
-}
-
-function assetThumbHTML(asset) {
-if (asset.kind === 'image') return '<img src="' + esc(asset.value) + '" alt="">';
-if (asset.kind === 'video') return '<video src="' + esc(asset.value) + '" muted preload="metadata"></video>';
-return icon(asset.kind === 'audio'? 'audio': 'text');
-}
-function renderAssetsTab() {
-if (!state.assets.length) {
-panelContent.innerHTML = '<p class="panel-section-title">素材沉淀</p>' +
-'<div class="panel-empty">暂无沉淀素材<br>节点运行产出、上传文件、导演台导出<br>都会自动沉淀到这里</div>';
-return;
-}
-panelContent.innerHTML =
-'<p class="panel-section-title">素材沉淀（' + state.assets.length + '）</p>' +
-'<p class="panel-tip">节点产物自动沉淀。可下载、拖回画布，或点「放回画布」生成上传节点。</p>' +
-state.assets.map(function (asset) {
-return '<div class="asset-card" draggable="true" data-asset-id="' + asset.id + '" title="拖到画布上放回">' +
-'<span class="asset-thumb">' + assetThumbHTML(asset) + '</span>' +
-'<span class="asset-main"><span class="asset-name">' + esc(asset.name) + '</span>' +
-'<span class="asset-meta">' + (KIND_LABELS[asset.kind] || asset.kind) + ' · ' + esc(asset.source || '') + ' · ' + fmtTime(asset.createdAt) + '</span>' +
-'<span class="asset-actions">' +
-'<button class="mini-btn" data-asset-action="download" data-asset-id="' + asset.id + '">' + icon('download') + '<span>下载</span></button>' +
-'<button class="mini-btn" data-asset-action="to-canvas" data-asset-id="' + asset.id + '">' + icon('plus') + '<span>放回画布</span></button>' +
-'<button class="mini-btn danger" data-asset-action="remove" data-asset-id="' + asset.id + '">' + icon('trash') + '<span>移除</span></button>' +
-'</span></span></div>';
-}).join('');
-}
-
-function renderPromptsTab() {
-var custom = state.prompts;
-function card(p, isCustom) {
-return '<div class="prompt-card"><div class="prompt-card-head">' +
-'<span class="prompt-cat">' + esc(p.cat || '自存') + '</span>' +
-'<span class="prompt-title">' + esc(p.title) + '</span></div>' +
-'<p class="prompt-body">' + esc(p.body) + '</p>' +
-'<div class="prompt-card-foot">' +
-'<button class="mini-btn primary prompt-use-btn" data-prompt-use="' + p.id + '">' + icon('check') + '<span>填入选中节点</span></button>' +
-(isCustom? '<button class="mini-btn danger" data-prompt-delete="' + p.id + '">' + icon('trash') + '<span>删除</span></button>': '') +
-'</div></div>';
-}
-panelContent.innerHTML =
-'<p class="panel-section-title">提示词库</p>' +
-'<p class="panel-tip">点「填入选中节点」把模板写入当前选中节点的提示词（处替换成你的内容）；没选中节点时新建一个文本节点填入。</p>' +
-'<div class="prompt-form">' +
-'<input id="customPromptTitle" class="text-input" type="text" placeholder="自存模板标题">' +
-'<textarea id="customPromptBody" class="text-input" rows="3" placeholder="模板内容，可用"></textarea>' +
-'<button class="btn btn-ghost btn-block" id="savePromptBtn">' + icon('plus') + '<span>保存到提示词库</span></button>' +
-'<button class="btn btn-ghost btn-block" id="saveSelectedPromptBtn">' + icon('copy') + '<span>把选中节点提示词存为模板</span></button>' +
-'</div>' +
-(custom.length? '<p class="panel-section-title">我的模板</p>' + custom.map(function (p) { return card(p, true);}).join(''): '') +
-'<p class="panel-section-title" style="margin-top:14px">预置模板</p>' +
-PRESET_PROMPTS.map(function (p) { return card(p, false);}).join('');
-
-$('savePromptBtn').addEventListener('click', function () {
-var title = $('customPromptTitle').value.trim();
-var body = $('customPromptBody').value.trim();
-if (!title ||!body) { toast('标题和内容都要填'); return;}
-pushHistory();
-state.prompts.unshift({ id: uid('prompt'), cat: '自存', title: title, body: body});
-renderPanel(); save();
-toast('已保存模板「' + title + '」');
-});
-$('saveSelectedPromptBtn').addEventListener('click', function () {
-var node = selectedNodeId? nodeById(selectedNodeId): null;
-if (!node ||!node.prompt.trim()) { toast('先选中一个写了提示词的节点'); return;}
-pushHistory();
-state.prompts.unshift({ id: uid('prompt'), cat: '自存', title: node.title, body: node.prompt});
-renderPanel(); save();
-toast('已把「' + node.title + '」的提示词存为模板');
-});
-}
-
-function renderTasksTab() {
-if (!state.tasks.length) {
-panelContent.innerHTML = '<p class="panel-section-title">任务队列</p>' +
-'<div class="panel-empty">暂无任务<br>运行任意节点后，任务会出现在这里</div>';
-return;
-}
-panelContent.innerHTML =
-'<p class="panel-section-title">任务队列（' + state.tasks.length + '）</p>' +
-'<p class="panel-tip">状态：排队 / 执行中 / 完成 / 失败 / 打回。失败可重试；节点自评估打回后，对应任务同步显示打回。</p>' +
-state.tasks.map(function (task) {
-return '<div class="task-card"><div class="task-head">' +
-'<span class="task-title">' + esc(task.title) + '</span>' +
-'<span class="status-badge st-' + task.status + '"><span class="dot"></span>' + TASK_LABELS[task.status] + '</span></div>' +
-'<div class="task-meta">' + esc(executorName(task.executor)) + ' · ' + fmtTime(task.createdAt) + '</div>' +
-(task.note? '<p class="task-note">' + esc(task.note) + '</p>': '') +
-'<div class="task-actions">' +
-'<button class="mini-btn" data-task-action="locate" data-task-id="' + task.id + '">' + icon('fit') + '<span>定位节点</span></button>' +
-(task.status === 'failed' || task.status === 'rejected'
-? '<button class="mini-btn primary" data-task-action="retry" data-task-id="' + task.id + '">' + icon('retry') + '<span>重试</span></button>': '') +
-'</div></div>';
-}).join('') +
-'<button class="btn btn-ghost btn-block" id="clearDoneTasksBtn">' + icon('trash') + '<span>清理已完成任务</span></button>';
-var clearBtn = $('clearDoneTasksBtn');
-if (clearBtn) clearBtn.addEventListener('click', function () {
-state.tasks = state.tasks.filter(function (t) { return t.status!== 'done';});
-renderPanel(); save();
-toast('已清理完成任务');
-});
-}
-
-function downloadAsset(asset) {
-var a = document.createElement('a');
-if (asset.kind === 'text') {
-var blob = new Blob([asset.value], { type: 'text/plain;charset=utf-8'});
-a.href = URL.createObjectURL(blob);
-a.download = asset.name + '.txt';
-} else {
-a.href = asset.value;
-var ext = asset.kind === 'image'? 'png': asset.kind === 'video'? 'mp4': 'mp3';
-if (/^data:image\/jpeg/.test(asset.value)) ext = 'jpg';
-if (/^data:video\/webm/.test(asset.value)) ext = 'webm';
-a.download = asset.name + '.' + ext;
-}
-document.body.appendChild(a);
-a.click();
-a.remove();
-toast('已开始下载：' + asset.name);
-}
-function assetToCanvas(asset, worldX, worldY) {
-var node = addNode('upload', {
-x: worldX, y: worldY,
-title: asset.name,
-output: { kind: asset.kind, value: asset.value}
-});
-node.takes.unshift({
-id: uid('take'), createdAt: Date.now(), executor: node.executor,
-status: 'done', note: '从素材沉淀放回', output: node.output
-});
-node.currentTakeId = node.takes[0].id;
-renderNodes(); save();
-toast('已放回画布：' + asset.name);
-return node;
-}
-
-panelContent.addEventListener('click', function (e) {
-var addBtn = e.target.closest('[data-add-node]');
-if (addBtn) {
-var node = addNode(addBtn.getAttribute('data-add-node'));
-toast('已添加' + NODE_TYPES[node.type].name + '节点，双击编辑');
-if (window.innerWidth <= 760) closeMobilePanel();
-return;
-}
-var actionBtn = e.target.closest('[data-panel-action]');
-if (actionBtn) {
-var action = actionBtn.getAttribute('data-panel-action');
-if (action === 'arrange') arrangeLayout();
-else if (action === 'fit') fitAll();
-else if (action === 'assistant') openAssistant();
-return;
-}
-var assetBtn = e.target.closest('[data-asset-action]');
-if (assetBtn) {
-var asset = state.assets.filter(function (a) { return a.id === assetBtn.getAttribute('data-asset-id');})[0];
-if (!asset) return;
-var act = assetBtn.getAttribute('data-asset-action');
-if (act === 'download') downloadAsset(asset);
-else if (act === 'to-canvas') { assetToCanvas(asset); if (window.innerWidth <= 760) closeMobilePanel();}
-else if (act === 'remove') {
-pushHistory();
-state.assets = state.assets.filter(function (a) { return a.id!== asset.id;});
-renderPanel(); save();
-toast('已移除素材（节点产物不受影响）');
-}
-return;
-}
-var useBtn = e.target.closest('[data-prompt-use]');
-if (useBtn) {
-var all = state.prompts.concat(PRESET_PROMPTS);
-var tpl = all.filter(function (p) { return p.id === useBtn.getAttribute('data-prompt-use');})[0];
-if (!tpl) return;
-var target = selectedNodeId? nodeById(selectedNodeId): null;
-if (target) {
-pushHistory();
-target.prompt = tpl.body;
-renderNodes(); save();
-if (editingNodeId === target.id) openEditPanel(target.id, true);
-toast('已填入「' + target.title + '」的提示词');
-} else {
-var created = addNode('text', { title: tpl.title, prompt: tpl.body});
-toast('未选中节点，已新建文本节点「' + created.title + '」填入');
-}
-if (window.innerWidth <= 760) closeMobilePanel();
-return;
-}
-var delPromptBtn = e.target.closest('[data-prompt-delete]');
-if (delPromptBtn) {
-pushHistory();
-state.prompts = state.prompts.filter(function (p) { return p.id!== delPromptBtn.getAttribute('data-prompt-delete');});
-renderPanel(); save();
-toast('已删除模板');
-return;
-}
-var taskBtn = e.target.closest('[data-task-action]');
-if (taskBtn) {
-var task = state.tasks.filter(function (t) { return t.id === taskBtn.getAttribute('data-task-id');})[0];
-if (!task) return;
-var found = findNodeAnyBoard(task.nodeId);
-if (!found) { toast('节点已被删除'); return;}
-if (taskBtn.getAttribute('data-task-action') === 'locate') {
-if (found.board.id!== state.activeBoardId) switchBoard(found.board.id);
-selectNode(found.node.id);
-centerOnNode(found.node);
-if (window.innerWidth <= 760) closeMobilePanel();
-} else if (taskBtn.getAttribute('data-task-action') === 'retry') {
-if (found.board.id!== state.activeBoardId) switchBoard(found.board.id);
-runNode(found.node.id);
-}
-}
-});
-
-/* 素材拖回画布 */
-panelContent.addEventListener('dragstart', function (e) {
-var card = e.target.closest('[data-asset-id]');
-if (!card ||!e.dataTransfer) return;
-e.dataTransfer.setData('text/x-muse-asset', card.getAttribute('data-asset-id'));
-e.dataTransfer.effectAllowed = 'copy';
-});
-viewport.addEventListener('dragover', function (e) { e.preventDefault();});
-viewport.addEventListener('drop', function (e) {
-e.preventDefault();
-var assetId = e.dataTransfer && e.dataTransfer.getData('text/x-muse-asset');
-if (!assetId) return;
-var asset = state.assets.filter(function (a) { return a.id === assetId;})[0];
-if (!asset) return;
-var pos = screenToWorld(e.clientX, e.clientY);
-assetToCanvas(asset, pos.x - 170, pos.y - 60);
-});
-
-  /* ================= 画布助手（本地规则拆分，不调用外部 AI） ================= */
-  var SHOT_TEMPLATES = [
-    { name: '开场建立', shot: '全景', move: '缓慢推进', desc: '交代环境与氛围，主体入画', seconds: 4 },
-    { name: '主体特写', shot: '中近景', move: '固定机位', desc: '看清主体状态与情绪', seconds: 4 },
-    { name: '动作推进', shot: '中景', move: '跟拍', desc: '主体开始行动，故事往前走', seconds: 5 },
-    { name: '细节转折', shot: '特写', move: '浅景深切换焦点', desc: '关键细节出现，情绪转折', seconds: 4 },
-    { name: '高潮', shot: '中景', move: '环绕半圈', desc: '核心画面爆发，视觉记忆点', seconds: 5 },
-    { name: '结尾回收', shot: '全景', move: '缓慢拉远', desc: '回收开场，留余味收尾', seconds: 4 }
-  ];
-
-  function splitIdeaLocally(idea, countWanted) {
-    var clean = idea.trim().replace(/\s+/g, ' ');
-    /* 按标点切句，作为分镜素材 */
-    var sentences = clean.split(/[。！？!?；;，,、\n]+/).map(function (s) { return s.trim(); }).filter(function (s) { return s.length >= 2; });
-    var count = countWanted > 0 ? countWanted : clamp(Math.max(3, sentences.length), 3, 6);
-    count = clamp(count, 3, 6);
-    /* 模板取法：始终包含开场与结尾，中间按序补 */
-    var picks;
-    if (count === 6) picks = SHOT_TEMPLATES.slice();
-    else if (count === 5) picks = [0, 1, 2, 4, 5].map(function (i) { return SHOT_TEMPLATES[i]; });
-    else if (count === 4) picks = [0, 1, 3, 5].map(function (i) { return SHOT_TEMPLATES[i]; });
-    else picks = [0, 2, 5].map(function (i) { return SHOT_TEMPLATES[i]; });
-
-    return picks.map(function (tpl, idx) {
-      var sentence = sentences.length
-        ? sentences[Math.min(sentences.length - 1, Math.floor(idx * sentences.length / count))]
-        : clean;
-      return {
-        index: idx + 1, name: tpl.name, shot: tpl.shot, move: tpl.move, seconds: tpl.seconds,
-        content: sentence,
-        imagePrompt: '电影感画面，' + tpl.shot + '：' + sentence + '。' + tpl.desc + '，光影有层次，16:9，无文字无水印',
-        videoPrompt: tpl.move + '，' + tpl.shot + '：' + sentence + '。动作自然连贯，' + tpl.seconds + ' 秒，16:9，无字幕无水印'
+    $('edClose').onclick = $('edClose2').onclick = closeEditPanel;
+    $('edTitle').oninput = function () { n.title = this.value; renderNodes(); save(); };
+    $('edExec').onchange = function () { n.executor = this.value; renderNodes(); save(); };
+    $('edPrompt').oninput = function () { n.prompt = this.value; renderNodes(); save(); };
+    panel.querySelectorAll('[data-edge-role]').forEach(function (sel) {
+      sel.onchange = function () {
+        var edge = ep().edges.filter(function (x) { return x.id === sel.getAttribute('data-edge-role'); })[0];
+        if (edge) { edge.role = sel.value; renderEdges(); save(); }
       };
     });
+    $('evPass').onclick = function () { n.evalStatus = 'passed'; n.badge = '已自检'; renderNodes(); openEditPanel(n.id); save(); toast('已标记自检通过'); };
+    $('evReject').onclick = function () {
+      var reason = window.prompt('翻车原因 & 下次怎么改（只改 1 个条件，避免盲重试）：', '动作起势太短导致发飘 → 下次加导演台关键帧并压到 2.0s');
+      if (reason == null) return;
+      n.evalStatus = 'rejected'; n.badge = '已打回';
+      state.lessons.unshift({ id: uid('l'), cat: '实测打回', track: proj().track, title: n.title + ' 返修记录', cause: '节点自检打回', fix: reason });
+      renderNodes(); openEditPanel(n.id); renderSidebar(); save(); toast('已打回并写入避坑经验账本');
+    };
+    if ($('evTail')) $('evTail').onclick = function () { extractTailFrame(n); };
+    if ($('edUpload')) $('edUpload').onclick = function () { uploadTargetNodeId = n.id; $('globalFileInput').click(); };
+    $('edRun').onclick = function () { runNode(n.id); };
+    hydrateIcons(panel);
+  }
+  function closeEditPanel() { editingNodeId = null; $('editPanel').hidden = true; }
+
+  /* 兼容旧入口：保留 extractTailFrame 引用（已升级支持提首帧+提尾帧） */
+
+  /* 节点运行（复用 Executors.run） */
+  function runNode(nodeId) {
+    var n = nodeById(nodeId); if (!n) return;
+    if (n.type === 'director') return openDirectorForNode(n);
+    runningNodes[nodeId] = true; renderNodes();
+    var inputs = ep().edges.filter(function (e) { return e.to === nodeId; }).map(function (e) {
+      var fn = nodeById(e.from);
+      return { fromTitle: fn ? fn.title : '上游', role: e.role, kind: fn ? fn.type : 'text', value: fn ? (fn.output.value || fn.prompt || '') : '' };
+    });
+    var task = { id: uid('t'), boardId: ep().id, nodeId: n.id, nodeType: n.type, title: n.title, prompt: n.prompt, executor: n.executor, inputs: inputs };
+    var p = (window.Executors && window.Executors.run) ? window.Executors.run(task) : Promise.resolve({ status: 'queued', note: '已生成任务说明', outputs: { text: n.prompt } });
+    p.then(function (res) {
+      delete runningNodes[nodeId];
+      if (res.outputs) {
+        if (res.outputs.videoUrl) { n.output = { kind: 'video', value: res.outputs.videoUrl }; n.outputImage = res.outputs.imageDataUrl || n.outputImage; }
+        else if (res.outputs.imageDataUrl) { n.output = { kind: 'image', value: res.outputs.imageDataUrl }; n.outputImage = res.outputs.imageDataUrl; }
+        else if (res.outputs.audioUrl) { n.output = { kind: 'audio', value: res.outputs.audioUrl }; }
+        else if (res.outputs.text) { n.output = { kind: 'text', value: res.outputs.text }; }
+      }
+      n.badge = res.status === 'done' ? '待自检' : (res.status === 'queued' ? '已派任务单' : '失败');
+      state.tasks.unshift({ id: task.id, title: n.title, status: res.status, note: res.note, time: Date.now() });
+      renderNodes(); renderSidebar(); save();
+      toast(res.status === 'done' ? '演示产物已生成，记得点开做 5 步自检' : res.note);
+      if (editingNodeId === nodeId) openEditPanel(nodeId);
+    });
   }
 
-  function renderShotPreview(shots) {
-    $('shotPreview').innerHTML =
-      '<p class="panel-section-title">本地拆分结果（未调用外部 AI）</p>' +
-      shots.map(function (s) {
-        return '<div class="shot-card"><div class="shot-card-head">' +
-          '<span class="shot-no">' + s.index + '</span><span>' + esc(s.name) + '</span>' +
-          '<span class="shot-meta">' + esc(s.shot) + ' · ' + esc(s.move) + ' · ' + s.seconds + ' 秒</span></div>' +
-          '<p class="shot-desc">' + esc(s.content) + '</p></div>';
+  /* 打开 3D 导演台（无选中导演台节点时自动打开/创建） */
+  function openDirectorForNode(node) {
+    if (!window.DirectorStage || !window.DirectorStage.open) return toast('导演台脚本未加载');
+    if (!node) {
+      node = ep().nodes.filter(function (n) { return n.type === 'director'; })[0];
+      if (!node) node = addNode('director', { title: '3D 导演台 · 走位预演' });
+    }
+    window.DirectorStage.open(node, {
+      onThemeToggle: function (next) { state.theme = next; applyTheme(); save(); },
+      onSave: function (sceneData) {
+        node.config = node.config || {};
+        node.config.director = sceneData;
+        node.badge = (sceneData.keyframes || []).length + ' 关键帧';
+        renderNodes(); save();
+      },
+      onExport: function (payload) {
+        node.config = node.config || {};
+        node.config.director = payload.scene;
+        node.prompt = payload.cameraPrompt;
+        if (payload.imageDataUrl) {
+          node.outputImage = payload.imageDataUrl;
+          node.output = { kind: 'image', value: payload.imageDataUrl };
+          proj().assets.unshift({ id: uid('a'), kind: 'image', isTail: false, name: node.title + ' · 构图图', from: '3D 导演台', epName: ep().name, ph: 'ph-dir', value: payload.imageDataUrl, createdAt: Date.now() });
+        }
+        if (payload.videoUrl) {
+          node.outputVideo = payload.videoUrl;
+          proj().assets.unshift({ id: uid('a'), kind: 'video', isTail: false, name: node.title + ' · 运镜视频', from: '3D 导演台', epName: ep().name, ph: 'ph-vid', value: payload.videoUrl, createdAt: Date.now() });
+        }
+        renderWorkspace(); save();
+        toast('导演台产物已回填节点并存入项目共享素材库');
+      }
+    });
+  }
+
+  /* ================= 项目共享素材库视图 (W05 / M05) ================= */
+  function renderAssetsView() {
+    var p = proj();
+    $('assetsViewTitle').textContent = p.name + ' · 项目共享素材库';
+    var tabs = [['all', '全部'], ['tail', '★ 跨集尾帧'], ['image', '图片 / 三视图'], ['video', '视频 / 运镜']];
+    $('assetsTabs').innerHTML = tabs.map(function (t) {
+      return '<button class="asset-tab' + (activeAssetTab === t[0] ? ' active' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
+    }).join('');
+    $('assetsTabs').querySelectorAll('.asset-tab').forEach(function (b) {
+      b.onclick = function () { activeAssetTab = b.getAttribute('data-tab'); renderAssetsView(); };
+    });
+
+    var list = (p.assets || []).filter(function (a) {
+      if (activeAssetTab === 'all') return true;
+      if (activeAssetTab === 'tail') return !!a.isTail;
+      return a.kind === activeAssetTab;
+    });
+    var grid = $('assetsGrid'); grid.innerHTML = '';
+    if (!list.length) {
+      grid.innerHTML = '<div class="muted-sm" style="padding:28px">该分类暂无素材。可在画布上点视频节点「提尾帧」，或导出导演台构图图，也可直接点右上角上传。</div>';
+      return;
+    }
+    list.forEach(function (a) {
+      var card = document.createElement('div'); card.className = 'asset-card';
+      var thumb = a.value && a.kind === 'image' ? '<img src="' + esc(a.value) + '" alt="">'
+        : (a.value && a.kind === 'video' ? '<video src="' + esc(a.value) + '" muted></video>'
+        : '<div class="node-media-ph ' + (a.ph || 'ph-img') + '">' + icon(a.kind === 'video' ? 'video' : 'image') + '</div>');
+      card.innerHTML =
+        '<div class="asset-card-thumb">' + thumb + '<span class="asset-badge' + (a.isTail ? ' tail' : '') + '">' + (a.isTail ? '★ 跨集尾帧' : (a.kind === 'video' ? '视频' : '图片')) + '</span></div>' +
+        '<div class="asset-card-body"><strong>' + esc(a.name) + '</strong><span>' + esc(a.from || '') + ' · ' + esc(a.epName || '共用') + '</span>' +
+          '<div class="asset-card-foot">' +
+            '<button class="mini-btn primary" data-use="' + esc(a.id) + '">引用为当前集首帧</button>' +
+            '<button class="mini-btn danger" data-del="' + esc(a.id) + '">删</button>' +
+          '</div>' +
+        '</div>';
+      grid.appendChild(card);
+    });
+    grid.querySelectorAll('[data-use]').forEach(function (b) {
+      b.onclick = function () {
+        var asset = p.assets.filter(function (x) { return x.id === b.getAttribute('data-use'); })[0];
+        if (!asset) return;
+        showView('canvas');
+        addNode('upload', {
+          title: '引用 · ' + asset.name,
+          prompt: '引用自项目共享素材库（' + (asset.epName || '共用') + '），连到视频节点「首帧」使用。',
+          extra: { badge: asset.isTail ? '跨集首帧' : '共享素材', evalStatus: 'passed', output: { kind: asset.kind, value: asset.value }, outputImage: asset.kind === 'image' ? asset.value : null, config: { ph: asset.ph || 'ph-tail', isTail: !!asset.isTail, pill: asset.isTail ? '★ 跨集尾帧' : '共享素材' } }
+        });
+        toast('已将素材引用进「' + ep().name + '」画布');
+      };
+    });
+    grid.querySelectorAll('[data-del]').forEach(function (b) {
+      b.onclick = function () { p.assets = p.assets.filter(function (x) { return x.id !== b.getAttribute('data-del'); }); renderAssetsView(); save(); };
+    });
+    hydrateIcons(grid);
+  }
+
+  /* ================= 右侧 Muse 导演助手 (双轨 / 经验账本 / 3上游Skill) ================= */
+  function openAssistantTab(tab) {
+    $('assistantPanel').classList.add('open');
+    document.querySelectorAll('.as-tab').forEach(function (t) { t.classList.toggle('active', t.getAttribute('data-astab') === tab); });
+    $('assistantSplitBody').hidden = tab !== 'split';
+    $('assistantLessonsBody').hidden = tab !== 'lessons';
+    $('assistantSkillsBody').hidden = tab !== 'skills';
+    if (tab === 'lessons') renderLessonsTab();
+    if (tab === 'skills') renderSkillsTab();
+  }
+
+  function splitIdeaShots(idea, count, pace) {
+    var clean = (idea || '').trim() || (assistantTrack === 'art' ? '清晨薄雾漫过冷杉山谷，一束金光穿透云隙缓慢推进' : '孙悟空跃过南天门，金箍棒起势横扫震退前排，稳落石门中轴');
+    var n = count || (assistantTrack === 'art' ? 3 : 4);
+    var lensList = assistantTrack === 'art' ? ['24mm 远景', '35mm 全景', '50mm 中景', '85mm 局部'] : ['28mm 全景', '35mm 中景', '50mm 近景', '24mm 跟拍'];
+    var dur = pace === 'combat' ? '2.0s' : (pace === 'ambient' ? '6.0s' : '4.0s');
+    var beats = assistantTrack === 'art'
+      ? ['建置氛围与光影方向', '雾霭/光柱缓慢动态推移', '呼吸感收束定格']
+      : ['起势：压低重心与视线锁敌', '接触：高速击打/闪避微震', '受击反馈：尘埃碎屑与位移', '落点收势：稳住重心留出下镜尾帧'];
+    var shots = [];
+    for (var i = 0; i < n; i++) {
+      var beat = beats[i % beats.length];
+      shots.push({
+        no: i + 1,
+        lens: lensList[i % lensList.length],
+        dur: dur,
+        title: (assistantTrack === 'art' ? '意境镜 ' : '分镜 ') + (i + 1) + ' · ' + beat.split('：')[0],
+        desc: (i > 0 ? '承接镜 ' + i + ' 尾帧位置与光影；' : '') + clean + '。重点：' + beat + '。'
+      });
+    }
+    return shots;
+  }
+
+  function renderLessonsTab() {
+    var box = $('assistantLessonsBody');
+    box.innerHTML =
+      '<div class="assistant-note">避免「失败 → 放弃 → 再抽 → 又失败」。每次打回只改 <strong>1 个条件</strong>，写清根因与解法，开拍前先过一遍。</div>' +
+      '<button class="btn btn-brand btn-sm btn-block" id="addLessonBtn" style="margin-bottom:10px">+ 新增一条避坑经验</button>' +
+      state.lessons.map(function (l) {
+        return '<div class="lesson-card"><span class="ltag">' + esc(l.cat) + '</span><strong>' + esc(l.title) + '</strong><p><b>成因：</b>' + esc(l.cause) + '<br><b>改法：</b>' + esc(l.fix) + '</p></div>';
+      }).join('');
+    $('addLessonBtn').onclick = function () {
+      var t = window.prompt('翻车现象（如：转身后衣服变色）：'); if (!t) return;
+      var f = window.prompt('下次怎么规避（具体到提示词/导演台/参考图顺序）：'); if (!f) return;
+      state.lessons.unshift({ id: uid('l'), cat: '自定义经验', track: proj().track, title: t, cause: '待复盘补充', fix: f });
+      renderLessonsTab(); save();
+    };
+  }
+
+  function renderSkillsTab() {
+    var box = $('assistantSkillsBody');
+    box.innerHTML =
+      '<div class="assistant-note">仓库内已内置轻量化双轨技能 <code>skills/video-director/</code>（无需手动装重型素材）。如需完整上游技能与 38 案例媒体库，可让 Muse 在环境里执行：</div>' +
+      UPSTREAM_SKILLS.map(function (s) {
+        return '<div class="skill-link-card"><strong>' + esc(s.name) + '</strong><p>' + esc(s.desc) + '</p><code class="skill-cmd">' + esc(s.cmd) + '</code></div>';
       }).join('');
   }
 
-  function generatePipeline(idea, shots) {
-    pushHistory();
-    var originX = (-view.x + 70) / view.scale;
-    var originY = (-view.y + 90) / view.scale;
-    /* 若原点附近已有节点，整体右移找空列 */
-    var guard = 0;
-    while (guard < 12 && board().nodes.some(function (n) {
-      return n.x < originX + 1400 && n.x + n.w > originX - 40 && n.y < originY + shots.length * 320 && n.y + n.h > originY - 60;
-    })) { originX += 1500; guard++; }
-
-    var scriptText = '创意：' + idea + '\n\n' + shots.map(function (s) {
-      return '分镜 ' + s.index + '「' + s.name + '」' + s.shot + ' · ' + s.move + ' · ' + s.seconds + ' 秒\n' + s.content;
-    }).join('\n\n');
-    var textNode = makeNode('text', originX, originY + Math.max(0, (shots.length - 1) * 160), '创意与分镜脚本', scriptText);
-    board().nodes.push(textNode);
-
-    shots.forEach(function (s, idx) {
-      var y = originY + idx * 320;
-      var imageNode = makeNode('image', originX + 470, y, '分镜' + s.index + ' · ' + s.name + '（图）', s.imagePrompt);
-      var videoNode = makeNode('video', originX + 940, y + 2, '分镜' + s.index + ' · ' + s.name + '（视频）', s.videoPrompt);
-      board().nodes.push(imageNode, videoNode);
-      board().edges.push(makeEdge(textNode.id, 'out', imageNode.id, 'in', '参考'));
-      board().edges.push(makeEdge(imageNode.id, 'out', videoNode.id, 'in', '首帧'));
-    });
-
-    renderNodes(); renderEdges(); save();
-    selectNode(textNode.id);
-    fitAll();
-    toast('已生成流水线：1 个文本 → ' + shots.length + ' 组图片 → 视频（本地拆分）');
-  }
-
-  $('splitBtn').addEventListener('click', function () {
-    var idea = $('ideaInput').value.trim();
-    if (!idea) { toast('先输入一句创意'); $('ideaInput').focus(); return; }
-    lastShots = splitIdeaLocally(idea, parseInt($('shotCountSelect').value, 10) || 0);
-    renderShotPreview(lastShots);
-  });
-  $('generatePipelineBtn').addEventListener('click', function () {
-    var idea = $('ideaInput').value.trim();
-    if (!idea) { toast('先输入一句创意'); $('ideaInput').focus(); return; }
-    lastShots = splitIdeaLocally(idea, parseInt($('shotCountSelect').value, 10) || 0);
-    renderShotPreview(lastShots);
-    generatePipeline(idea, lastShots);
-    if (window.innerWidth <= 760) closeAssistant();
-  });
-  function openAssistant() {
-    assistantPanel.classList.add('open');
-    $('assistantTopBtn').classList.add('active');
-    renderPanel();
-    setTimeout(function () { applyView(); }, 30);
-  }
-  function closeAssistant() {
-    assistantPanel.classList.remove('open');
-    $('assistantTopBtn').classList.remove('active');
-    renderPanel();
-    setTimeout(function () { applyView(); }, 30);
-  }
-  function toggleAssistant() {
-    if (assistantPanel.classList.contains('open')) closeAssistant();
-    else openAssistant();
-  }
-  $('assistantTopBtn').addEventListener('click', toggleAssistant);
-  $('assistantCloseBtn').addEventListener('click', closeAssistant);
-
-  /* ================= 画布指针交互 ================= */
-  var pointers = new Map();
-  var drag = null;
-  var spaceDown = false;
-  var pinchState = null;
-
-  function isTypingTarget(el) {
-    return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-  }
-
-  viewport.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-
-  viewport.addEventListener('pointerdown', function (e) {
+  /* ================= 指针与手势（Web + Mobile 触控） ================= */
+  var drag = null, pointers = new Map(), pinchPrev = 0;
+  vp.addEventListener('pointerdown', function (e) {
+    if (e.target.closest('#dock,#selectionBar,#editPanel,#moreMenu,#minimapWrap')) return;
+    $('moreMenu').hidden = true;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 2) {
-      var pts = Array.from(pointers.values());
-      pinchState = {
-        dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
-        midX: (pts[0].x + pts[1].x) / 2, midY: (pts[0].y + pts[1].y) / 2
-      };
-      drag = null;
+
+    var actEl = e.target.closest('[data-act]');
+    if (actEl) {
+      var nodeEl0 = actEl.closest('.node');
+      var nd0 = nodeById(nodeEl0.getAttribute('data-node-id'));
+      var act = actEl.getAttribute('data-act');
+      if (act === 'run') runNode(nd0.id);
+      else if (act === 'director') openDirectorForNode(nd0);
+      else if (act === 'tail') extractTailFrame(nd0);
       return;
     }
-    if (e.button !== undefined && e.button !== 0 && e.button !== 1) return;
 
     var portEl = e.target.closest('.port');
-    if (portEl && !spaceDown) {
-      drag = {
-        kind: 'port', startX: e.clientX, startY: e.clientY, moved: false,
-        nodeId: portEl.getAttribute('data-node-id'), port: portEl.getAttribute('data-port')
-      };
-      e.preventDefault();
-      return;
-    }
-    if (e.target.closest('button,video,audio,input,select,textarea,a')) return;
-
-    var edgeEl = e.target.closest('[data-edge-id]');
-    if (edgeEl && !spaceDown) {
-      drag = { kind: 'edge', startX: e.clientX, startY: e.clientY, moved: false, edgeId: edgeEl.getAttribute('data-edge-id') };
-      return;
-    }
-
-    var nodeEl = e.target.closest('.node');
-    if (nodeEl && !spaceDown && e.button !== 1) {
-      var node = nodeById(nodeEl.getAttribute('data-node-id'));
-      if (!node) return;
-      selectNode(node.id);
-      drag = {
-        kind: 'node', startX: e.clientX, startY: e.clientY, moved: false,
-        nodeId: node.id, origX: node.x, origY: node.y, historyPushed: false
-      };
-      return;
-    }
-
-    /* 空白处：平移（空格按住时在节点上也可平移） */
-    drag = {
-      kind: 'pan', startX: e.clientX, startY: e.clientY, moved: false,
-      origViewX: view.x, origViewY: view.y
-    };
-    viewport.classList.add('panning');
-  });
-
-  window.addEventListener('pointermove', function (e) {
-    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    /* 双指缩放 + 平移 */
-    if (pointers.size === 2 && pinchState) {
-      var pts = Array.from(pointers.values());
-      var dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      var midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
-      if (pinchState.dist > 0) zoomAt(midX, midY, dist / pinchState.dist);
-      view.x += midX - pinchState.midX;
-      view.y += midY - pinchState.midY;
-      pinchState = { dist: dist, midX: midX, midY: midY };
-      applyView();
-      return;
-    }
-    if (!drag) return;
-    var dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dx, dy) > 4) drag.moved = true;
-    if (!drag.moved) return;
-
-    if (drag.kind === 'pan') {
-      view.x = drag.origViewX + dx;
-      view.y = drag.origViewY + dy;
-      applyView();
-    } else if (drag.kind === 'node') {
-      var node = nodeById(drag.nodeId);
-      if (!node) return;
-      if (!drag.historyPushed) { pushHistory(); drag.historyPushed = true; }
-      node.x = Math.round(drag.origX + dx / view.scale);
-      node.y = Math.round(drag.origY + dy / view.scale);
-      var el = nodesLayer.querySelector('.node[data-node-id="' + node.id + '"]');
-      if (el) { el.style.left = node.x + 'px'; el.style.top = node.y + 'px'; }
-      renderEdges();
-      drawMinimap();
-    } else if (drag.kind === 'port') {
-      var srcNode = nodeById(drag.nodeId);
-      if (!srcNode) return;
-      var from = drag.port === 'in' ? screenToWorld(e.clientX, e.clientY) : portPos(srcNode, drag.port);
-      var to = drag.port === 'in' ? portPos(srcNode, 'in') : screenToWorld(e.clientX, e.clientY);
-      renderEdges({ x1: from.x, y1: from.y, x2: to.x, y2: to.y });
-    }
-  });
-
-  function findPortAt(clientX, clientY, wantIn) {
-    var el = document.elementFromPoint(clientX, clientY);
-    var portEl = el && el.closest ? el.closest('.port') : null;
     if (portEl) {
-      var port = portEl.getAttribute('data-port');
-      if (!wantIn || port === 'in') {
-        return { nodeId: portEl.getAttribute('data-node-id'), port: port };
+      e.stopPropagation();
+      var nEl = portEl.closest('.node'), nid = nEl.getAttribute('data-node-id'), pt = portEl.getAttribute('data-port');
+      if (pendingPort && pendingPort.nodeId !== nid) {
+        if (pendingPort.port === 'in' && pt !== 'in') connect(nid, pt, pendingPort.nodeId, 'in');
+        else if (pendingPort.port !== 'in' && pt === 'in') connect(pendingPort.nodeId, pendingPort.port, nid, 'in');
+        pendingPort = null; renderEdges(); return;
       }
-    }
-    /* 容错：找屏幕距离最近的输入端口 */
-    if (!wantIn) return null;
-    var best = null, bestDist = 34;
-    nodesLayer.querySelectorAll('.port-in').forEach(function (p) {
-      var r = p.getBoundingClientRect();
-      var d = Math.hypot(clientX - (r.left + r.width / 2), clientY - (r.top + r.height / 2));
-      if (d < bestDist) { bestDist = d; best = { nodeId: p.getAttribute('data-node-id'), port: 'in' }; }
-    });
-    return best;
-  }
-
-  window.addEventListener('pointerup', function (e) {
-    pointers.delete(e.pointerId);
-    if (pointers.size < 2) pinchState = null;
-    viewport.classList.remove('panning');
-    if (!drag) return;
-    var finished = drag;
-    drag = null;
-
-    if (finished.kind === 'port') {
-      renderEdges();
-      if (finished.moved) {
-        /* 拖端口连线：终点精确落在目标端口中心（渲染按端口坐标计算） */
-        if (finished.port !== 'in') {
-          var target = findPortAt(e.clientX, e.clientY, true);
-          if (target) connect(finished.nodeId, finished.port, target.nodeId, 'in');
-          else toast('松手位置没有目标端口，连线取消');
-        } else {
-          var source = findPortAt(e.clientX, e.clientY, false);
-          if (source && source.port !== 'in') connect(source.nodeId, source.port, finished.nodeId, 'in');
-          else toast('松手位置没有源端口，连线取消');
-        }
-        return;
-      }
-      /* 点选连线：先点源端口，再点目标端口 */
-      if (finished.port !== 'in') {
-        if (pendingPort && pendingPort.nodeId === finished.nodeId && pendingPort.port === finished.port) {
-          pendingPort = null;
-          markPendingPort();
-          toast('已取消选中的源端口');
-        } else {
-          pendingPort = { nodeId: finished.nodeId, port: finished.port };
-          markPendingPort();
-          var src = nodeById(finished.nodeId);
-          toast('已选中「' + (src ? src.title : '') + '」的输出端口，再点目标节点左侧端口完成连线');
-        }
-      } else if (pendingPort) {
-        connect(pendingPort.nodeId, pendingPort.port, finished.nodeId, 'in');
-      } else {
-        toast('先点源节点右侧的输出端口，再点这里');
-      }
-      return;
+      pendingPort = { nodeId: nid, port: pt };
+      drag = { kind: 'port', nodeId: nid, port: pt };
+      vp.setPointerCapture(e.pointerId); return;
     }
 
-    if (finished.kind === 'node') {
-      if (finished.moved) save(); /* 拖动结束才保存；单击只选中，不误触 */
-      return;
+    if (e.target.classList && e.target.classList.contains('edge-hit')) {
+      selectedEdgeId = e.target.getAttribute('data-edge-id'); selectedNodeId = null;
+      renderNodes(); renderEdges(); renderSelectionBar(); return;
     }
-    if (finished.kind === 'edge') {
-      if (!finished.moved) selectEdge(finished.edgeId);
-      return;
-    }
-    if (finished.kind === 'pan' && !finished.moved) {
-      /* 单击空白：取消选中与待连线 */
-      selectedNodeId = null;
-      selectedEdgeId = null;
-      pendingPort = null;
-      nodesLayer.querySelectorAll('.node.selected').forEach(function (el) { el.classList.remove('selected'); });
-      renderEdges(); renderSelectionBar(); markPendingPort();
-      moreMenu.hidden = true;
-    }
-  });
-  window.addEventListener('pointercancel', function (e) {
-    pointers.delete(e.pointerId);
-    if (pointers.size < 2) pinchState = null;
-    drag = null;
-    viewport.classList.remove('panning');
-    renderEdges();
-  });
 
-  /* 滚轮缩放（以光标为中心） */
-  viewport.addEventListener('wheel', function (e) {
-    e.preventDefault();
-    var factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016));
-    zoomAt(e.clientX, e.clientY, factor);
-  }, { passive: false });
-
-  /* 双击节点打开编辑 */
-  viewport.addEventListener('dblclick', function (e) {
-    if (e.target.closest('button,video,audio,input,select,textarea,.port')) return;
     var nodeEl = e.target.closest('.node');
-    if (nodeEl) openEditPanel(nodeEl.getAttribute('data-node-id'));
-  });
+    if (nodeEl && pointers.size === 1) {
+      var n = nodeById(nodeEl.getAttribute('data-node-id'));
+      selectedNodeId = n.id; selectedEdgeId = null;
+      drag = { kind: 'node', node: n, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, moved: false };
+      renderNodes(); renderEdges(); renderSelectionBar();
+      vp.setPointerCapture(e.pointerId); return;
+    }
 
-  /* 节点卡片内按钮 */
-  nodesLayer.addEventListener('click', function (e) {
-    var btn = e.target.closest('[data-action]');
-    if (!btn) return;
+    if (pointers.size === 2) {
+      var arr = Array.from(pointers.values());
+      pinchPrev = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y); drag = null; return;
+    }
+    drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, moved: false };
+    vp.classList.add('panning'); vp.setPointerCapture(e.pointerId);
+  });
+  vp.addEventListener('pointermove', function (e) {
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      var arr = Array.from(pointers.values());
+      var d = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
+      if (pinchPrev > 0 && d > 0) zoomAt(d / pinchPrev, (arr[0].x + arr[1].x) / 2, (arr[0].y + arr[1].y) / 2);
+      pinchPrev = d; return;
+    }
+    if (!drag) return;
+    if (drag.kind === 'pan') {
+      var dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      if (Math.hypot(dx, dy) > 4) drag.moved = true;
+      view.x = drag.ox + dx; view.y = drag.oy + dy; applyTransform(); drawMinimap();
+    } else if (drag.kind === 'node') {
+      var nx = e.clientX - drag.sx, ny = e.clientY - drag.sy;
+      if (Math.hypot(nx, ny) > 4) drag.moved = true;
+      drag.node.x = Math.round(drag.ox + nx / view.scale);
+      drag.node.y = Math.round(drag.oy + ny / view.scale);
+      var dom = nodesLayer.querySelector('[data-node-id="' + drag.node.id + '"]');
+      if (dom) { dom.style.left = drag.node.x + 'px'; dom.style.top = drag.node.y + 'px'; }
+      renderEdges(); drawMinimap();
+    } else if (drag.kind === 'port') {
+      var src = nodeById(drag.nodeId);
+      if (src) renderEdges({ from: portPos(src, drag.port), to: screenToWorld(e.clientX, e.clientY) });
+    }
+  });
+  vp.addEventListener('pointerup', function (e) {
+    pointers.delete(e.pointerId);
+    vp.classList.remove('panning');
+    if (drag && drag.kind === 'port') {
+      var el = document.elementFromPoint(e.clientX, e.clientY);
+      var tp = el && el.closest('.port');
+      if (tp) {
+        var tn = tp.closest('.node').getAttribute('data-node-id'), tport = tp.getAttribute('data-port');
+        if (drag.port !== 'in' && tport === 'in') connect(drag.nodeId, drag.port, tn, 'in');
+        else if (drag.port === 'in' && tport !== 'in') connect(tn, tport, drag.nodeId, 'in');
+      }
+      pendingPort = null; renderEdges();
+    } else if (drag && drag.kind === 'node' && drag.moved) {
+      save();
+    } else if (drag && drag.kind === 'pan' && !drag.moved) {
+      selectedNodeId = null; selectedEdgeId = null; closeEditPanel();
+      renderNodes(); renderEdges(); renderSelectionBar();
+    }
+    drag = null;
+  });
+  vp.addEventListener('dblclick', function (e) {
     var nodeEl = e.target.closest('.node');
     if (!nodeEl) return;
-    var node = nodeById(nodeEl.getAttribute('data-node-id'));
-    if (!node) return;
-    var action = btn.getAttribute('data-action');
-    selectNode(node.id);
-    if (action === 'run') runNode(node.id);
-    else if (action === 'open-director') openDirector(node);
-    else if (action === 'pick-file') pickFileForNode(node.id);
+    var n = nodeById(nodeEl.getAttribute('data-node-id'));
+    if (n.type === 'director') openDirectorForNode(n);
+    else openEditPanel(n.id);
   });
+  vp.addEventListener('wheel', function (e) {
+    e.preventDefault(); zoomAt(e.deltaY > 0 ? 0.9 : 1.11, e.clientX, e.clientY);
+  }, { passive: false });
 
-  /* 小地图点击 / 拖动定位 */
-  var minimapDragging = false;
-  function minimapJump(e) {
-    if (!minimapTransform) return;
-    var r = minimap.getBoundingClientRect();
-    var wx = (e.clientX - r.left - minimapTransform.ox) / minimapTransform.s + minimapTransform.minX;
-    var wy = (e.clientY - r.top - minimapTransform.oy) / minimapTransform.s + minimapTransform.minY;
-    var rect = viewport.getBoundingClientRect();
-    view.x = rect.width / 2 - wx * view.scale;
-    view.y = rect.height / 2 - wy * view.scale;
-    applyView();
-  }
-  minimap.addEventListener('pointerdown', function (e) {
-    minimapDragging = true;
-    minimap.setPointerCapture(e.pointerId);
-    minimapJump(e);
-  });
-  minimap.addEventListener('pointermove', function (e) { if (minimapDragging) minimapJump(e); });
-  minimap.addEventListener('pointerup', function () { minimapDragging = false; });
+  /* 小地图点击定位 */
+  $('minimapWrap').addEventListener('pointerdown', function () { fitAll(); });
 
-  /* 键盘 */
-  window.addEventListener('keydown', function (e) {
-    var typing = isTypingTarget(e.target);
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-      if (typing) return;
-      e.preventDefault();
-      if (e.shiftKey) redo(); else undo();
-      return;
+  /* ================= 侧栏抽屉 / 工具坞 / 顶栏绑定 ================= */
+  function isMobile() { return window.innerWidth <= 760; }
+  function closeMobileDrawer() { $('leftPanel').classList.remove('mobile-open'); $('drawerBackdrop').hidden = true; }
+  $('sidebarToggleBtn').onclick = function () {
+    if (isMobile()) {
+      var open = $('leftPanel').classList.toggle('mobile-open');
+      $('drawerBackdrop').hidden = !open;
+    } else {
+      $('leftPanel').classList.toggle('collapsed');
+      setTimeout(function () { applyTransform(); drawMinimap(); }, 220);
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-      if (typing) return;
-      e.preventDefault(); redo(); return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
-      if (typing || !selectedNodeId) return;
-      e.preventDefault(); duplicateNode(selectedNodeId); return;
-    }
-    if (typing) return;
-    if (e.code === 'Space') {
-      spaceDown = true;
-      viewport.classList.add('space-pan');
-      e.preventDefault();
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
-      if (selectedEdgeId) { e.preventDefault(); deleteEdge(selectedEdgeId); }
-      else if (selectedNodeId) { e.preventDefault(); deleteNode(selectedNodeId); }
-    } else if (e.key === 'Escape') {
-      if (!editPanel.hidden) closeEditPanel();
-      else if (!moreMenu.hidden) moreMenu.hidden = true;
-      else if (assistantPanel.classList.contains('open') && window.innerWidth <= 760) closeAssistant();
-      else if (leftPanel.classList.contains('open')) closeMobilePanel();
-      else {
-        pendingPort = null; markPendingPort();
-        selectedNodeId = null; selectedEdgeId = null;
-        renderNodes(); renderEdges(); renderSelectionBar();
-      }
-    }
+  };
+  $('sidebarCloseBtn').onclick = $('drawerBackdrop').onclick = closeMobileDrawer;
+  $('brandHomeBtn').onclick = $('backHomeBtn').onclick = function () { closeMobileDrawer(); showView('home'); };
+  $('crumbEpisodeBtn').onclick = function () { if (isMobile()) { $('leftPanel').classList.add('mobile-open'); $('drawerBackdrop').hidden = false; } else showView('canvas'); };
+  $('assetsTopBtn').onclick = function () { showView('assets'); };
+  $('assetsBackCanvasBtn').onclick = function () { showView('canvas'); };
+  $('assetsUploadBtn').onclick = function () { uploadTargetNodeId = null; $('globalFileInput').click(); };
+  $('directorTopBtn').onclick = $('sidebarDirectorBtn').onclick = function () { closeMobileDrawer(); openDirectorForNode(); };
+  $('themeBtn').onclick = $('homeThemeBtn').onclick = toggleTheme;
+  $('homeNewProjectBtn').onclick = openNewProjectModal;
+  $('homeSkillsBtn').onclick = function () { showView('canvas'); openAssistantTab('skills'); };
+  $('newProjCloseBtn').onclick = $('newProjCancelBtn').onclick = closeNewProjectModal;
+  $('newProjConfirmBtn').onclick = confirmNewProject;
+  $('newProjTrackPicker').querySelectorAll('.track-card').forEach(function (c) {
+    c.onclick = function () {
+      newProjTrack = c.getAttribute('data-track');
+      $('newProjTrackPicker').querySelectorAll('.track-card').forEach(function (x) { x.classList.toggle('active', x === c); });
+    };
   });
-  window.addEventListener('keyup', function (e) {
-    if (e.code === 'Space') {
-      spaceDown = false;
-      viewport.classList.remove('space-pan');
-    }
+  $('newEpBtn').onclick = function () {
+    var p = proj(), idx = p.episodes.length + 1;
+    var name = window.prompt('新集名称：', '第 ' + idx + ' 集'); if (!name) return;
+    var e = { id: uid('ep'), name: name.trim(), sub: '新建分集画布', nodes: [makeNode('text', 80, 140, name.trim() + ' · 剧情', '可点左侧素材库一键引用上一集尾帧作为首帧。')], edges: [] };
+    pushHistory(); p.episodes.push(e); p.activeEpisodeId = e.id;
+    closeMobileDrawer(); showView('canvas'); toast('已新建「' + e.name + '」');
+  };
+  document.querySelectorAll('.sb-mini-tab').forEach(function (b) {
+    b.onclick = function () {
+      var k = b.getAttribute('data-panel');
+      activeSubPanel = activeSubPanel === k ? null : k;
+      renderSidebar();
+    };
   });
-
-  /* ================= 顶栏 / 工具坞 / 更多 / 主题 ================= */
-  function applyTheme() {
-    document.documentElement.setAttribute('data-theme', state.theme);
-    var btn = $('themeBtn');
-    btn.innerHTML = icon(state.theme === 'dark' ? 'sun' : 'moon');
-    btn.title = state.theme === 'dark' ? '切换到浅色' : '切换到深色';
-    drawMinimap();
-  }
-  $('themeBtn').addEventListener('click', function () {
-    state.theme = state.theme === 'dark' ? 'light' : 'dark';
-    applyTheme(); save();
-    toast(state.theme === 'dark' ? '已切换深色主题' : '已切换浅色主题');
+  $('zoomInBtn').onclick = function () { zoomAt(1.18); };
+  $('zoomOutBtn').onclick = function () { zoomAt(0.84); };
+  $('zoomLabel').onclick = function () { view.scale = 1; applyTransform(); drawMinimap(); };
+  $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
+  $('assistantTopBtn').onclick = function () { $('assistantPanel').classList.toggle('open'); };
+  $('assistantCloseBtn').onclick = function () { $('assistantPanel').classList.remove('open'); };
+  document.querySelectorAll('.as-tab').forEach(function (b) { b.onclick = function () { openAssistantTab(b.getAttribute('data-astab')); }; });
+  $('assistantTrackSeg').querySelectorAll('.seg-btn').forEach(function (b) {
+    b.onclick = function () {
+      assistantTrack = b.getAttribute('data-track');
+      $('assistantTrackSeg').querySelectorAll('.seg-btn').forEach(function (x) { x.classList.toggle('active', x === b); });
+      $('shotPaceSelect').value = assistantTrack === 'art' ? 'ambient' : 'combat';
+    };
   });
-
-  boardSelect.addEventListener('change', function () { switchBoard(boardSelect.value); });
-  $('boardNewBtn').addEventListener('click', newBoard);
-  $('boardRenameBtn').addEventListener('click', renameBoard);
-  $('boardDeleteBtn').addEventListener('click', deleteBoard);
-  $('undoBtn').addEventListener('click', undo);
-  $('redoBtn').addEventListener('click', redo);
-  $('zoomInBtn').addEventListener('click', function () { zoomCenter(1.2); });
-  $('zoomOutBtn').addEventListener('click', function () { zoomCenter(1 / 1.2); });
-  $('zoomLabel').addEventListener('click', function () {
-    var rect = viewport.getBoundingClientRect();
-    zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, 1 / view.scale);
-  });
-  $('fitBtn').addEventListener('click', fitAll);
-
-  function openMobilePanel(tab) {
-    activeTab = tab;
-    leftPanel.classList.add('open');
-    renderPanel();
-  }
-  function closeMobilePanel() {
-    leftPanel.classList.remove('open');
-    renderPanel();
-  }
-  document.querySelectorAll('.panel-tab').forEach(function (tab) {
-    tab.addEventListener('click', function () {
-      activeTab = tab.getAttribute('data-tab');
-      renderPanel();
-    });
-  });
-  $('panelCloseBtn').addEventListener('click', closeMobilePanel);
-
-  function renderMoreMenu() {
-    var items = [
-      { action: 'undo', icon: 'undo', label: '撤销', hint: 'Ctrl+Z' },
-      { action: 'redo', icon: 'redo', label: '重做', hint: 'Ctrl+Y' },
-      { action: 'new-board', icon: 'plus', label: '新建画板', hint: '' },
-      { action: 'rename-board', icon: 'edit', label: '重命名画板', hint: '' },
-      { action: 'arrange', icon: 'arrange', label: '整理布局', hint: '' },
-      { action: 'fit', icon: 'fit', label: '适应全部节点', hint: '' },
-      { action: 'zoom-100', icon: 'canvas', label: '缩放至 100%', hint: Math.round(view.scale * 100) + '%' },
-      { action: 'theme', icon: state.theme === 'dark' ? 'sun' : 'moon', label: state.theme === 'dark' ? '切换浅色主题' : '切换深色主题', hint: '' },
-      { action: 'delete-board', icon: 'trash', label: '删除当前画板', hint: '', danger: true }
-    ];
-    moreMenu.innerHTML = items.map(function (item) {
-      return '<button class="more-item' + (item.danger ? ' danger' : '') + '" data-more="' + item.action + '">' +
-        icon(item.icon) + '<span>' + item.label + '</span>' +
-        (item.hint ? '<span class="more-hint">' + item.hint + '</span>' : '') + '</button>';
+  $('splitBtn').onclick = function () {
+    lastShots = splitIdeaShots($('ideaInput').value, Number($('shotCountSelect').value), $('shotPaceSelect').value);
+    $('shotPreview').innerHTML = lastShots.map(function (s) {
+      return '<div class="shot-card"><div class="shot-card-head"><span class="shot-no">' + s.no + '</span><span>' + esc(s.title) + '</span><span class="shot-meta">' + esc(s.lens) + ' · ' + esc(s.dur) + '</span></div><div class="shot-desc">' + esc(s.desc) + '</div></div>';
     }).join('');
-  }
-  moreMenu.addEventListener('click', function (e) {
-    var btn = e.target.closest('[data-more]');
-    if (!btn) return;
-    var action = btn.getAttribute('data-more');
-    moreMenu.hidden = true;
-    if (action === 'undo') undo();
-    else if (action === 'redo') redo();
-    else if (action === 'new-board') newBoard();
-    else if (action === 'rename-board') renameBoard();
-    else if (action === 'delete-board') deleteBoard();
-    else if (action === 'arrange') arrangeLayout();
-    else if (action === 'fit') fitAll();
-    else if (action === 'zoom-100') {
-      var rect = viewport.getBoundingClientRect();
-      zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, 1 / view.scale);
-    } else if (action === 'theme') $('themeBtn').click();
-  });
-  document.addEventListener('pointerdown', function (e) {
-    if (!moreMenu.hidden && !moreMenu.contains(e.target) && !e.target.closest('[data-dock="more"]')) {
-      moreMenu.hidden = true;
-    }
-  });
+  };
+  $('generatePipelineBtn').onclick = function () {
+    if (!lastShots) $('splitBtn').click();
+    if (!lastShots || !lastShots.length) return;
+    pushHistory();
+    var startY = 120 + ep().nodes.length * 40, prevVid = null;
+    lastShots.forEach(function (s, idx) {
+      var x = 80 + idx * 370;
+      var tN = addNode('text', { x: x, y: startY, title: s.title, prompt: s.desc + '（' + s.lens + ' / ' + s.dur + '）' });
+      var vN = addNode('video', { x: x, y: startY + 230, title: '视频 · ' + s.title, prompt: s.desc, extra: { badge: s.dur, config: { ph: 'ph-vid', pill: s.lens + ' · ' + s.dur } } });
+      ep().edges.push(makeEdge(tN.id, 'out', vN.id, 'in', '分镜', 'edge-text'));
+      if (prevVid) ep().edges.push(makeEdge(prevVid.id, 'out', vN.id, 'in', '尾帧接首帧', 'edge-cross'));
+      prevVid = vN;
+    });
+    renderNodes(); renderEdges(); fitAll(); save();
+    toast('已按' + (assistantTrack === 'art' ? '艺术风景' : '故事/武打') + '双轨拆镜铺到画布');
+  };
 
-  $('dock').addEventListener('click', function (e) {
-    var btn = e.target.closest('[data-dock]');
-    if (!btn) return;
-    var action = btn.getAttribute('data-dock');
-    if (action === 'nodes' || action === 'assets' || action === 'prompts' || action === 'tasks') {
-      if (window.innerWidth <= 760) {
-        if (leftPanel.classList.contains('open') && activeTab === action) closeMobilePanel();
-        else openMobilePanel(action);
-      } else {
-        activeTab = action;
-        renderPanel();
+  /* 工具坞 */
+  $('dock').querySelectorAll('.dock-btn').forEach(function (b) {
+    b.onclick = function () {
+      var act = b.getAttribute('data-dock');
+      if (act === 'add-text') addNode('text');
+      else if (act === 'add-image') addNode('image');
+      else if (act === 'add-video') addNode('video');
+      else if (act === 'add-audio') addNode('audio');
+      else if (act === 'assets') showView('assets');
+      else if (act === 'director') openDirectorForNode();
+      else if (act === 'arrange') arrangeLayout();
+      else if (act === 'more') {
+        var m = $('moreMenu'); m.hidden = !m.hidden;
+        if (!m.hidden) {
+          m.innerHTML =
+            '<button class="more-item" id="mmDir">' + icon('cube') + '<span>添加导演台节点</span></button>' +
+            '<button class="more-item" id="mmScr">' + icon('script') + '<span>添加脚本节点</span></button>' +
+            '<button class="more-item" id="mmUpl">' + icon('upload') + '<span>添加上传节点</span></button>' +
+            '<button class="more-item" id="mmFit">' + icon('fit') + '<span>适应全部节点</span></button>' +
+            '<button class="more-item" id="mmArr">' + icon('arrange') + '<span>自动整理布局</span></button>' +
+            '<button class="more-item" id="mmTheme">' + icon(state.theme === 'dark' ? 'sun' : 'moon') + '<span>切换深浅主题</span></button>' +
+            '<button class="more-item danger" id="mmReset">' + icon('trash') + '<span>重置为示例数据</span></button>';
+          $('mmDir').onclick = function () { addNode('director'); m.hidden = true; };
+          $('mmScr').onclick = function () { addNode('script'); m.hidden = true; };
+          $('mmUpl').onclick = function () { addNode('upload'); m.hidden = true; };
+          $('mmFit').onclick = function () { fitAll(); m.hidden = true; };
+          $('mmArr').onclick = function () { arrangeLayout(); m.hidden = true; };
+          $('mmTheme').onclick = function () { toggleTheme(); m.hidden = true; };
+          $('mmReset').onclick = function () {
+            if (!window.confirm('重置为初始《西游记》双集示例数据？')) return;
+            localStorage.removeItem(STORAGE_KEY); state = sampleState(); applyTheme(); showView('home'); m.hidden = true;
+          };
+          hydrateIcons(m);
+        }
       }
-    } else if (action === 'assistant') {
-      toggleAssistant();
-    } else if (action === 'arrange') {
-      arrangeLayout();
-    } else if (action === 'fit') {
-      fitAll();
-    } else if (action === 'more') {
-      if (moreMenu.hidden) { renderMoreMenu(); moreMenu.hidden = false; }
-      else moreMenu.hidden = true;
-    }
+    };
   });
 
-  window.addEventListener('resize', function () {
-    if (window.innerWidth > 760) leftPanel.classList.remove('open');
-    applyView();
-  });
+  /* 文件上传（素材库 / 上传节点通用） */
+  $('globalFileInput').onchange = function () {
+    var f = this.files && this.files[0]; if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      var kind = f.type.indexOf('video') >= 0 ? 'video' : (f.type.indexOf('audio') >= 0 ? 'audio' : 'image');
+      if (uploadTargetNodeId) {
+        var n = nodeById(uploadTargetNodeId);
+        if (n) { n.output = { kind: kind, value: rd.result }; if (kind === 'image') n.outputImage = rd.result; n.badge = '已上传'; renderNodes(); openEditPanel(n.id); }
+        uploadTargetNodeId = null;
+      } else {
+        proj().assets.unshift({ id: uid('a'), kind: kind, isTail: false, name: f.name, from: '本地上传', epName: '共用素材', value: rd.result, createdAt: Date.now() });
+        if (state.viewMode === 'assets') renderAssetsView();
+      }
+      save(); toast('已添加素材：' + f.name);
+    };
+    rd.readAsDataURL(f);
+    this.value = '';
+  };
 
-  /* ================= 初始化 ================= */
-  hydrateIcons(document);
+  /* 键盘快捷键 */
+  window.addEventListener('keydown', function (e) {
+    if (e.target.matches('input,textarea,select')) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+    if (e.key === 'Escape') { closeEditPanel(); $('moreMenu').hidden = true; closeNewProjectModal(); }
+  });
+  window.addEventListener('resize', function () { applyTransform(); drawMinimap(); });
+
+  /* 初始化 */
   applyTheme();
-  renderAll();
-  fitAll();
-  save();
+  hydrateIcons(document);
+  showView(state.viewMode || 'home');
 })();

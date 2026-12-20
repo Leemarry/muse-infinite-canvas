@@ -1,764 +1,1407 @@
-/* Muse无限画布 · 导演台（独立版）
-   自研软件投影渲染：Canvas2D 画低多边形盒体，面排序 + 简单光照。
-   人物为代码拼的低模小人，未使用任何 UE 人偶资产。零外部依赖。 */
-(function () {
-  'use strict';
-  var uid = function () { return 'd' + Math.random().toString(36).slice(2, 9); };
-  var clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
-  var lerp = function (a, b, t) { return a + (b - a) * t; };
-  /* 焦段→FOV：按 24mm 高画幅的竖直公式 FOV = 2*atan(12/focal)（角度） */
-  function focalToFov(f) { return 2 * Math.atan(12 / f) * 180 / Math.PI; }
-  function fovToFocal(deg) { return 12 / Math.tan(deg * Math.PI / 360); }
+/* Muse 空间画布 · 3D 导演台 v3（Three.js WebGL + 真实 UE 人偶 GLB）
+ * 核心能力：
+ * - 零 CDN 本地 Three.js + Sketchfab Standard UE4 人偶网格（./assets/models/ue-mannequin-retopology.glb）
+ * - 8 档素体骨骼缩放（男性/女性/宽厚/健壮/纤细/少年/儿童/二头身，参数对齐 framegendev rig-bones.ts）
+ * - 实时程序化行走/奔跑动画（pose=行走/跑步 时四肢真实摆动 + 身体微起伏）+ 格斗/出拳/格挡/闪避/坐/蹲/跪
+ * - 预置 5 大场景：森林（默认，小路+多层次松树/阔叶树/灌木/岩石）/ 荒原 / 街道 / 室内 / 棚拍(暗)
+ * - 添加阵列（如 3×3 / 5×5 群演矩阵）+ 本地导入任意 .glb 模型（自动归一化缩放居中贴地）
+ * - 0–60 秒时间线（修复旧版 Math.round 归零卡死 Bug！支持 60/120fps 丝滑播放预览）
+ * - 真实导出 1280×720 PNG 构图图 & MP4/WebM 运镜参考视频（同时触发浏览器文件下载 + 回填节点 + 沉淀素材库 + 取消录制）
+ */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
-  var SCENES = {
-    indoor: { name: '室内', sky: ['#E9E2D4', '#D8CDB6'], ground: '#B9A888', grid: 'rgba(90,75,55,.35)' },
-    street: { name: '街道', sky: ['#BFD9E8', '#E8EFEA'], ground: '#8E9296', grid: 'rgba(50,55,60,.35)' },
-    wild:   { name: '荒原', sky: ['#F2D9B0', '#EFE3C8'], ground: '#C2A06B', grid: 'rgba(110,85,45,.35)' }
+const MODEL_URL = './assets/models/ue-mannequin-retopology.glb';
+const CHEST_LOGO_MAT = 'SK_Mannequin_M_UE4Man_ChestLogo';
+const METERS_TO_INCHES = 1 / 0.0254;
+
+const uid = (p = 'd') => p + Math.random().toString(36).slice(2, 9);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const rad = (deg) => deg * (Math.PI / 180);
+const focalToFov = (f) => 2 * Math.atan(12 / f) * (180 / Math.PI);
+const fovToFocal = (deg) => 12 / Math.tan(deg * Math.PI / 360);
+const cloneData = (o) => JSON.parse(JSON.stringify(o));
+
+/* ==================== 骨骼契约（源自 framegendev spec/rig-bones.ts） ==================== */
+const BONES = {
+  pelvis: 'Bip001_Pelvis_03',
+  spine: 'Bip001_Spine_04',
+  spine1: 'Bip001_Spine1_05',
+  neck: 'Bip001_Neck_06',
+  head: 'Bip001_Head_055',
+  leftClavicle: 'Bip001_L_Clavicle_07',
+  rightClavicle: 'Bip001_R_Clavicle_031',
+  leftUpperArm: 'Bip001_L_UpperArm_08',
+  rightUpperArm: 'Bip001_R_UpperArm_032',
+  leftForearm: 'Bip001_L_Forearm_09',
+  rightForearm: 'Bip001_R_Forearm_033',
+  leftHand: 'Bip001_L_Hand_010',
+  rightHand: 'Bip001_R_Hand_034',
+  leftThigh: 'Bip001_L_Thigh_057',
+  rightThigh: 'Bip001_R_Thigh_061',
+  leftCalf: 'Bip001_L_Calf_058',
+  rightCalf: 'Bip001_R_Calf_062',
+  leftFoot: 'Bip001_L_Foot_059',
+  rightFoot: 'Bip001_R_Foot_063',
+};
+
+const BODY_TYPES = [
+  { id: 'mannequin', label: '男性素体', scale: 1.0, limit: 90, bones: { [BONES.pelvis]: [1, 1.02, 1.02], [BONES.spine1]: [1, 1.02, 1.02] } },
+  { id: 'female',    label: '女性素体', scale: 1.0, limit: 90, bones: { [BONES.pelvis]: [1, 1.04, 1.04], [BONES.spine]: [0.98, 0.9, 0.94], [BONES.spine1]: [0.98, 1, 1], [BONES.leftClavicle]: [0.92, 1, 1], [BONES.rightClavicle]: [0.92, 1, 1], [BONES.leftUpperArm]: [0.9, 0.9, 0.9], [BONES.rightUpperArm]: [0.9, 0.9, 0.9], [BONES.leftForearm]: [1, 0.88, 0.9], [BONES.rightForearm]: [1, 0.88, 0.9], [BONES.leftThigh]: [1, 0.96, 0.96], [BONES.rightThigh]: [1, 0.96, 0.96] } },
+  { id: 'broad',     label: '宽厚素体', scale: 1.0, limit: 90, bones: { [BONES.pelvis]: [1.02, 1.12, 1.08], [BONES.spine1]: [1.02, 1.22, 1.1], [BONES.leftClavicle]: [1.12, 1, 1], [BONES.rightClavicle]: [1.12, 1, 1], [BONES.leftUpperArm]: [1, 1.12, 1.12], [BONES.rightUpperArm]: [1, 1.12, 1.12], [BONES.leftForearm]: [1, 1.08, 1.08], [BONES.rightForearm]: [1, 1.08, 1.08], [BONES.leftThigh]: [1.02, 1.1, 1.08], [BONES.rightThigh]: [1.02, 1.1, 1.08] } },
+  { id: 'muscular',  label: '健壮素体', scale: 1.0, limit: 90, bones: { [BONES.pelvis]: [1, 1.04, 1.04], [BONES.spine]: [1.02, 1.1, 1.06], [BONES.spine1]: [1.02, 1.26, 1.1], [BONES.leftClavicle]: [1.16, 1, 1], [BONES.rightClavicle]: [1.16, 1, 1], [BONES.leftUpperArm]: [1, 1.18, 1.18], [BONES.rightUpperArm]: [1, 1.18, 1.18], [BONES.leftForearm]: [1, 1.12, 1.12], [BONES.rightForearm]: [1, 1.12, 1.12], [BONES.leftThigh]: [1, 1.12, 1.12], [BONES.rightThigh]: [1, 1.12, 1.12] } },
+  { id: 'slim',      label: '纤细素体', scale: 1.0, limit: 90, bones: { [BONES.pelvis]: [0.98, 0.75, 0.9], [BONES.spine]: [0.98, 1, 1], [BONES.spine1]: [0.98, 1, 1], [BONES.leftClavicle]: [0.9, 1, 0.9], [BONES.rightClavicle]: [0.9, 1, 0.9], [BONES.leftUpperArm]: [0.96, 0.96, 0.96], [BONES.rightUpperArm]: [0.96, 0.96, 0.96], [BONES.leftForearm]: [1, 1, 0.78], [BONES.rightForearm]: [1, 1, 0.78], [BONES.leftThigh]: [1, 0.84, 0.84], [BONES.rightThigh]: [1, 0.84, 0.84] } },
+  { id: 'teen',      label: '少年素体', scale: 0.88, limit: 90, bones: { [BONES.head]: [1.12, 1.12, 1.12], [BONES.pelvis]: [0.96, 0.94, 0.94], [BONES.spine1]: [0.96, 0.94, 0.94], [BONES.leftUpperArm]: [0.96, 0.9, 0.9], [BONES.rightUpperArm]: [0.96, 0.9, 0.9], [BONES.leftThigh]: [0.96, 0.9, 0.9], [BONES.rightThigh]: [0.96, 0.9, 0.9] } },
+  { id: 'child',     label: '儿童素体', scale: 0.72, limit: 72, bones: { [BONES.head]: [1.34, 1.34, 1.34], [BONES.pelvis]: [0.88, 0.9, 0.9], [BONES.spine]: [1.2, 1.2, 1.2], [BONES.spine1]: [0.84, 0.86, 0.86], [BONES.leftUpperArm]: [0.84, 1.1, 1.1], [BONES.rightUpperArm]: [0.84, 1.1, 1.1], [BONES.leftForearm]: [1, 0.8, 0.8], [BONES.rightForearm]: [1, 0.8, 0.8], [BONES.leftThigh]: [0.7, 0.9, 0.9], [BONES.rightThigh]: [0.7, 0.9, 0.9], [BONES.leftCalf]: [0.82, 0.9, 0.9], [BONES.rightCalf]: [0.82, 0.9, 0.9] } },
+  { id: 'chibi',     label: '二头身',   scale: 0.56, limit: 58, bones: { [BONES.head]: [4, 4, 4], [BONES.neck]: [0.72, 0.76, 0.76], [BONES.pelvis]: [0.92, 1.22, 1.22], [BONES.spine]: [0.68, 1, 1], [BONES.spine1]: [1, 0.9, 0.9], [BONES.leftClavicle]: [1.24, 0.9, 0.9], [BONES.rightClavicle]: [1.24, 0.9, 0.9], [BONES.leftUpperArm]: [1.2, 1.3, 1.3], [BONES.rightUpperArm]: [1.2, 1.3, 1.3], [BONES.leftForearm]: [0.7, 1, 1], [BONES.rightForearm]: [0.7, 1, 1], [BONES.leftHand]: [1.45, 1, 1], [BONES.rightHand]: [1.45, 1, 1], [BONES.leftThigh]: [0.62, 0.8, 0.8], [BONES.rightThigh]: [0.62, 0.8, 0.8], [BONES.leftCalf]: [0.7, 0.9, 0.9], [BONES.rightCalf]: [0.7, 0.9, 0.9], [BONES.leftFoot]: [1.06, 0.82, 1.16], [BONES.rightFoot]: [1.06, 0.82, 1.16] } },
+];
+const bodyTypeOf = (id) => BODY_TYPES.find((b) => b.id === id) || BODY_TYPES[0];
+
+const DEFAULT_ARM_POSE = {
+  [BONES.leftUpperArm]: [0, rad(25), 0],
+  [BONES.rightUpperArm]: [0, rad(-25), 0],
+  [BONES.leftForearm]: [0, 0, rad(25)],
+  [BONES.rightForearm]: [0, 0, rad(25)],
+};
+
+const CHAR_COLORS = ['#4F8EF7', '#E0524D', '#E91E63', '#F2A900', '#9C4DCC', '#12B886', '#00B8D9', '#FF7A45'];
+
+const POSES = {
+  '站':   {},
+  '走':   { animated: 'walk', 'leftShoulder.pitch': 22, 'rightShoulder.pitch': -22, 'leftHip.pitch': -22, 'rightHip.pitch': 22, 'leftKnee.bend': 12, 'rightKnee.bend': 6 },
+  '跑':   { animated: 'run',  'body.pitch': 8, 'leftShoulder.pitch': 42, 'rightShoulder.pitch': -42, 'leftHip.pitch': -36, 'rightHip.pitch': 40, 'leftKnee.bend': 28, 'rightKnee.bend': 18 },
+  '举手':   { highArm: true, 'rightShoulder.spread': 148, 'rightShoulder.pitch': 12, 'rightElbow.bend': 6, 'leftShoulder.pitch': -4, 'leftElbow.bend': 14 },
+  '双手举': { highArm: true, 'leftShoulder.spread': -150, 'leftShoulder.pitch': 8, 'leftElbow.bend': 8, 'rightShoulder.spread': 150, 'rightShoulder.pitch': 8, 'rightElbow.bend': 8 },
+  '招手':   { highArm: true, animated: 'wave', 'rightShoulder.spread': 112, 'rightShoulder.pitch': 16, 'rightElbow.bend': 56, 'leftShoulder.pitch': -6, 'leftElbow.bend': 14 },
+  '坐':   { 'body.offsetY': -0.36, 'torso.pitch': -8, 'leftHip.pitch': 82, 'rightHip.pitch': 82, 'leftKnee.bend': 88, 'rightKnee.bend': 88 },
+  '蹲':   { 'body.offsetY': -0.43, 'body.pitch': -24, 'torso.pitch': -20, 'head.pitch': 18, 'leftHip.pitch': 90, 'rightHip.pitch': 90, 'leftKnee.bend': 110, 'rightKnee.bend': 110, 'leftShoulder.pitch': 48, 'rightShoulder.pitch': 46, 'leftElbow.bend': 76, 'rightElbow.bend': 74 },
+  '跪':   { 'body.offsetY': -0.42, 'body.pitch': -14, 'torso.pitch': -10, 'head.pitch': 10, 'leftHip.pitch': 68, 'leftKnee.bend': 86, 'rightHip.pitch': -15, 'rightKnee.bend': 80, 'rightFoot.pitch': 55 },
+  '起势': { 'body.yaw': -14, 'body.pitch': 8, 'torso.yaw': 10, 'head.yaw': 10, 'leftShoulder.pitch': 48, 'leftShoulder.spread': -16, 'leftElbow.bend': 86, 'rightShoulder.pitch': 28, 'rightElbow.bend': 82, 'leftHip.spread': -18, 'rightHip.spread': 22, 'leftKnee.bend': 16, 'rightKnee.bend': 22 },
+  '出拳': { 'body.yaw': 22, 'torso.yaw': 18, 'head.yaw': -24, 'rightShoulder.pitch': 84, 'rightElbow.bend': 8, 'leftShoulder.pitch': 36, 'leftElbow.bend': 90, 'leftHip.pitch': 18, 'rightHip.pitch': -22, 'leftKnee.bend': 20, 'rightKnee.bend': 12 },
+  '格挡': { 'body.pitch': -8, 'leftShoulder.pitch': 62, 'leftShoulder.twist': 40, 'leftElbow.bend': 90, 'rightShoulder.pitch': 62, 'rightShoulder.twist': -40, 'rightElbow.bend': 90, 'leftHip.spread': -14, 'rightHip.spread': 14, 'leftKnee.bend': 18, 'rightKnee.bend': 18 },
+  '踢击': { 'body.roll': -12, 'leftHip.pitch': -8, 'rightHip.pitch': 64, 'rightKnee.bend': 28, 'leftShoulder.pitch': 20, 'rightShoulder.pitch': -20, 'leftElbow.bend': 55, 'rightElbow.bend': 55 },
+  '抱臂': { 'leftShoulder.pitch': 50, 'leftShoulder.spread': -55, 'leftShoulder.twist': 75, 'leftElbow.bend': 50, 'rightShoulder.pitch': 90, 'rightShoulder.spread': 55, 'rightShoulder.twist': -45, 'rightElbow.bend': 50 },
+  '叉腰': { 'leftShoulder.pitch': -36, 'leftShoulder.twist': 80, 'leftElbow.bend': 86, 'rightShoulder.pitch': -36, 'rightShoulder.twist': -80, 'rightElbow.bend': 86 },
+  '指':   { 'rightShoulder.pitch': 76, 'rightElbow.bend': 6, 'leftElbow.bend': 18 },
+};
+const POSE_ORDER = Object.keys(POSES);
+
+const SCENES = {
+  forest: { name: '森林', bg: '#C6D9CE', bgDark: '#0F1A16', fog: 0.018, ground: '#3C543A', grid: 0x6A8A68 },
+  wild:   { name: '荒原', bg: '#D7B58C', bgDark: '#211912', fog: 0.014, ground: '#9A784D', grid: 0xC4A070 },
+  street: { name: '街道', bg: '#BBD1E2', bgDark: '#121822', fog: 0.012, ground: '#4D5259', grid: 0x7A828C },
+  indoor: { name: '室内', bg: '#DFD6C5', bgDark: '#1E1B18', fog: 0.010, ground: '#9E8D72', grid: 0xC0B096 },
+  studio: { name: '暗棚', bg: '#0A0B0F', bgDark: '#08090C', fog: 0.000, ground: '#1A1D24', grid: 0x3E4352 },
+};
+const SHOTS = { '远景': 15, '全景': 9, '中景': 5.4, '近景': 3.2, '特写': 1.8 };
+const PROP_TYPES = ['松树', '岩石', '石门', '木箱', '路灯', '桌椅'];
+
+function normalizeLegacyPose(p) {
+  if (!p) return '站';
+  if (POSES[p]) return p;
+  if (p === '闪避') return '格挡';
+  return '站';
+}
+
+function defaultScene(type = 'forest') {
+  const s = {
+    type,
+    duration: 10,
+    showLabels: true,
+    camera: { azimuth: 28, elevation: 14, distance: 8.5, focal: 35, shot: '全景', target: [0, 1.0, 0] },
+    persons: [
+      { id: uid('p'), name: '角色1', bodyType: 'mannequin', x: 0, z: -3.2, rot: 0, scale: 1, pose: '走', color: CHAR_COLORS[0], visible: true }
+    ],
+    props: [],
+    keyframes: [],
   };
-  var POSES = ['站', '坐', '走', '指'];
-  var PROP_TYPES = ['桌椅', '木箱', '石门', '路灯', '树木'];
-  var SHOTS = { '远景': 18, '全景': 10, '中景': 6, '近景': 3.5, '特写': 1.8 };
-  var COLORS = ['#E85D2A', '#2E7DA6', '#4E9A51', '#8E5EA2', '#C9A227', '#555555'];
+  if (type === 'forest') {
+    const pId = s.persons[0].id;
+    s.keyframes = [
+      { id: uid('k'), time: 0, persons: { [pId]: { x: 0, z: -3.5, rot: 0, pose: '走' } }, camera: { azimuth: 32, elevation: 14, distance: 8.5, focal: 35 } },
+      { id: uid('k'), time: 5, persons: { [pId]: { x: 0.2, z: 0.5, rot: 6, pose: '走' } }, camera: { azimuth: 12, elevation: 11, distance: 6.2, focal: 42 } },
+      { id: uid('k'), time: 10, persons: { [pId]: { x: -0.1, z: 4.2, rot: -4, pose: '站' } }, camera: { azimuth: -20, elevation: 13, distance: 7.4, focal: 50 } },
+    ];
+  } else if (type === 'wild') {
+    s.props = [
+      { id: uid('pr'), type: '石门', x: 0, z: -3.2, rot: 0, scale: 1, visible: true },
+      { id: uid('pr'), type: '岩石', x: -2.8, z: -0.6, rot: 20, scale: 1.1, visible: true },
+      { id: uid('pr'), type: '岩石', x: 2.9, z: 0.8, rot: -15, scale: 1.3, visible: true },
+    ];
+    const pId = s.persons[0].id;
+    s.keyframes = [
+      { id: uid('k'), time: 0, persons: { [pId]: { x: 0, z: -0.5, rot: 0, pose: '起势' } }, camera: { azimuth: -24, elevation: 13, distance: 9, focal: 35 } },
+      { id: uid('k'), time: 5, persons: { [pId]: { x: 0.2, z: 0.3, rot: 12, pose: '出拳' } }, camera: { azimuth: 4, elevation: 11, distance: 5.5, focal: 50 } },
+      { id: uid('k'), time: 10, persons: { [pId]: { x: 0.4, z: 1.0, rot: -8, pose: '格挡' } }, camera: { azimuth: 28, elevation: 14, distance: 8, focal: 38 } },
+    ];
+  } else if (type === 'street') {
+    s.props = [
+      { id: uid('pr'), type: '路灯', x: -2.5, z: -1, rot: 0, scale: 1, visible: true },
+      { id: uid('pr'), type: '木箱', x: 2.2, z: 1, rot: 25, scale: 1, visible: true },
+    ];
+  } else if (type === 'indoor') {
+    s.props = [
+      { id: uid('pr'), type: '桌椅', x: -1.8, z: -0.6, rot: 20, scale: 1, visible: true },
+      { id: uid('pr'), type: '木箱', x: 2.0, z: -1.2, rot: 0, scale: 1, visible: true },
+    ];
+  }
+  return s;
+}
 
-  function preset(type) {
-    var s = { type: type, duration: 5,
-      camera: { azimuth: 35, elevation: 18, distance: 10, focal: 35, shot: '全景', target: [0, 1, 0] },
-      persons: [{ id: uid(), name: '人物1', x: 0, z: 0, rot: 0, scale: 1, pose: '站', color: COLORS[0] }],
-      props: [], keyframes: [] };
-    if (type === 'indoor') s.props = [
-      { id: uid(), type: '桌椅', x: -1.8, z: -0.6, rot: 20, scale: 1 },
-      { id: uid(), type: '木箱', x: 2, z: -1.4, rot: 0, scale: 1 }];
-    if (type === 'street') s.props = [
-      { id: uid(), type: '路灯', x: -2.4, z: -1, rot: 0, scale: 1 },
-      { id: uid(), type: '树木', x: 2.6, z: -1.6, rot: 0, scale: 1 },
-      { id: uid(), type: '木箱', x: 1.6, z: 1.2, rot: 30, scale: 1 }];
-    if (type === 'wild') s.props = [
-      { id: uid(), type: '石门', x: 0, z: -3, rot: 0, scale: 1 },
-      { id: uid(), type: '树木', x: -3, z: -1, rot: 0, scale: 1.2 },
-      { id: uid(), type: '木箱', x: 2.2, z: 0.6, rot: 15, scale: 1 }];
-    return s;
+/* ==================== GLB 单例加载 & 骨骼套姿势 ==================== */
+let cachedGltfPromise = null;
+function loadBaseMannequin() {
+  if (!cachedGltfPromise) {
+    cachedGltfPromise = new Promise((resolve) => {
+      new GLTFLoader().load(
+        MODEL_URL,
+        (gltf) => resolve(gltf.scene),
+        undefined,
+        () => resolve(null)
+      );
+    });
   }
-  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  return cachedGltfPromise;
+}
 
-  /* ---------- 3D 基础 ---------- */
-  function shade(hex, f) {
-    var n = parseInt(hex.slice(1), 16);
-    var r = clamp(Math.round((n >> 16 & 255) * f), 0, 255),
-        g = clamp(Math.round((n >> 8 & 255) * f), 0, 255),
-        b = clamp(Math.round((n & 255) * f), 0, 255);
-    return 'rgb(' + r + ',' + g + ',' + b + ')';
-  }
-  /* 盒体：中心 c、半尺寸 h、绕 Y 旋转 rot(度) → 6 个面 */
-  function box(faces, cx, cy, cz, hx, hy, hz, rot, color) {
-    var a = (rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), pts = [];
-    [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]].forEach(function (p) {
-      var x = p[0] * hx, z = p[2] * hz;
-      pts.push([cx + x * ca + z * sa, cy + p[1] * hy, cz - x * sa + z * ca]);
-    });
-    [[0,1,2,3],[5,4,7,6],[4,0,3,7],[1,5,6,2],[3,2,6,7],[4,5,1,0]].forEach(function (f) {
-      faces.push({ pts: f.map(function (i) { return pts[i]; }), color: color });
-    });
-  }
-  /* 两点之间的肢体盒（简化朝向：以竖直为参考求侧向） */
-  function limb(faces, p1, p2, w, color) {
-    var d = [p2[0]-p1[0], p2[1]-p1[1], p2[2]-p1[2]];
-    var len = Math.hypot(d[0], d[1], d[2]) || 0.001; d = d.map(function (v) { return v / len; });
-    var ref = Math.abs(d[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
-    var u = [d[1]*ref[2]-d[2]*ref[1], d[2]*ref[0]-d[0]*ref[2], d[0]*ref[1]-d[1]*ref[0]];
-    var ul = Math.hypot(u[0], u[1], u[2]) || 1; u = u.map(function (v) { return v / ul * w; });
-    var v = [d[1]*u[2]-d[2]*u[1], d[2]*u[0]-d[0]*u[2], d[0]*u[1]-d[1]*u[0]];
-    var vl = Math.hypot(v[0], v[1], v[2]) || 1; v = v.map(function (x) { return x / vl * w; });
-    var corner = function (p, su, sv) { return [p[0]+u[0]*su+v[0]*sv, p[1]+u[1]*su+v[1]*sv, p[2]+u[2]*su+v[2]*sv]; };
-    var a = [corner(p1,1,1), corner(p1,-1,1), corner(p1,-1,-1), corner(p1,1,-1)];
-    var b = [corner(p2,1,1), corner(p2,-1,1), corner(p2,-1,-1), corner(p2,1,-1)];
-    for (var i = 0; i < 4; i++) {
-      var j = (i + 1) % 4;
-      faces.push({ pts: [a[i], a[j], b[j], b[i]], color: color });
-    }
-    faces.push({ pts: b, color: color });
-  }
-  function rotY(p, deg) {
-    var a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-    return [p[0] * ca + p[2] * sa, p[1], -p[0] * sa + p[2] * ca];
-  }
-  /* 低模小人：头/躯干盒 + 四肢，姿势决定关节角（局部坐标，前方 +Z） */
-  function personFaces(faces, p) {
-    var s = p.scale || 1, col = p.color || COLORS[0];
-    var skin = '#E8B98F', dark = '#3B3833';
-    var J = { // 关节：髋、肩、头心、肘L/R、手L/R、膝L/R、脚L/R
-      hip: [0, 0.95, 0], shoulder: [0, 1.42, 0], head: [0, 1.68, 0],
-      elbowL: [-0.34, 1.12, 0], handL: [-0.38, 0.82, 0.02],
-      elbowR: [0.34, 1.12, 0], handR: [0.38, 0.82, 0.02],
-      kneeL: [-0.14, 0.5, 0], footL: [-0.15, 0.04, 0.06],
-      kneeR: [0.14, 0.5, 0], footR: [0.15, 0.04, 0.06] };
-    if (p.pose === '坐') {
-      J.hip = [0, 0.55, 0]; J.shoulder = [0, 1.02, -0.04]; J.head = [0, 1.28, -0.04];
-      J.kneeL = [-0.16, 0.55, 0.42]; J.footL = [-0.16, 0.04, 0.44];
-      J.kneeR = [0.16, 0.55, 0.42]; J.footR = [0.16, 0.04, 0.44];
-      J.elbowL = [-0.34, 0.74, 0.05]; J.handL = [-0.3, 0.6, 0.36];
-      J.elbowR = [0.34, 0.74, 0.05]; J.handR = [0.3, 0.6, 0.36];
-    } else if (p.pose === '走') {
-      J.kneeL = [-0.14, 0.52, 0.3]; J.footL = [-0.14, 0.05, 0.52];
-      J.kneeR = [0.14, 0.48, -0.18]; J.footR = [0.14, 0.12, -0.45];
-      J.elbowL = [-0.34, 1.14, -0.22]; J.handL = [-0.36, 0.88, -0.4];
-      J.elbowR = [0.34, 1.14, 0.24]; J.handR = [0.36, 0.9, 0.42];
-    } else if (p.pose === '指') {
-      J.elbowR = [0.36, 1.4, 0.3]; J.handR = [0.38, 1.44, 0.66];
-    }
-    var W = function (q) { var r = rotY([q[0]*s, q[1]*s, q[2]*s], p.rot || 0); return [r[0]+p.x, r[1], r[2]+p.z]; };
-    var hip = W(J.hip), sh = W(J.shoulder);
-    limb(faces, hip, sh, 0.17 * s, col);                                   // 躯干
-    box(faces, W(J.head)[0], W(J.head)[1], W(J.head)[2], 0.14*s, 0.16*s, 0.14*s, p.rot, skin); // 头
-    var hair = W([J.head[0], J.head[1] + 0.1, J.head[2] - 0.02]);
-    box(faces, hair[0], hair[1], hair[2], 0.15*s, 0.07*s, 0.15*s, p.rot, dark); // 发
-    [['elbowL','handL',-0.24], ['elbowR','handR',0.24]].forEach(function (arm) {
-      var sho = W([arm[2], J.shoulder[1] - 0.04, J.shoulder[2]]);
-      limb(faces, sho, W(J[arm[0]]), 0.07 * s, col);
-      limb(faces, W(J[arm[0]]), W(J[arm[1]]), 0.06 * s, skin);
-    });
-    [['kneeL','footL',-0.13], ['kneeR','footR',0.13]].forEach(function (leg) {
-      var hp = W([leg[2], J.hip[1], J.hip[2]]);
-      limb(faces, hp, W(J[leg[0]]), 0.09 * s, dark);
-      limb(faces, W(J[leg[0]]), W(J[leg[1]]), 0.075 * s, dark);
-    });
-  }
-  function propFaces(faces, p) {
-    var s = p.scale || 1, x = p.x, z = p.z, r = p.rot || 0;
-    var L = function (lx, lz) { var q = rotY([lx*s, 0, lz*s], r); return [x + q[0], z + q[2]]; };
-    if (p.type === '桌椅') {
-      box(faces, x, 0.74*s, z, 0.65*s, 0.04*s, 0.42*s, r, '#9A6B45');
-      [[-0.55,-0.32],[0.55,-0.32],[-0.55,0.32],[0.55,0.32]].forEach(function (c) {
-        var q = L(c[0], c[1]); box(faces, q[0], 0.36*s, q[1], 0.04*s, 0.36*s, 0.04*s, r, '#7A5334'); });
-      var c1 = L(0, 0.85);
-      box(faces, c1[0], 0.46*s, c1[1], 0.24*s, 0.03*s, 0.24*s, r, '#8A5F3D');
-      var c2 = L(0, 1.08);
-      box(faces, c2[0], 0.78*s, c2[1], 0.24*s, 0.34*s, 0.03*s, r, '#8A5F3D');
-      [[-0.2,0.66],[0.2,0.66],[-0.2,1.04],[0.2,1.04]].forEach(function (c) {
-        var q = L(c[0], c[1]); box(faces, q[0], 0.22*s, q[1], 0.03*s, 0.22*s, 0.03*s, r, '#6E4B2E'); });
-    } else if (p.type === '木箱') {
-      box(faces, x, 0.4*s, z, 0.4*s, 0.4*s, 0.4*s, r, '#B0824F');
-      box(faces, x, 0.82*s, z, 0.42*s, 0.04*s, 0.42*s, r, '#8F6539');
-    } else if (p.type === '石门') {
-      var a = L(-0.9, 0), b = L(0.9, 0);
-      box(faces, a[0], 1.3*s, a[1], 0.28*s, 1.3*s, 0.3*s, r, '#8D8D93');
-      box(faces, b[0], 1.3*s, b[1], 0.28*s, 1.3*s, 0.3*s, r, '#83838A');
-      box(faces, x, 2.78*s, z, 1.35*s, 0.24*s, 0.36*s, r, '#97979E');
-    } else if (p.type === '路灯') {
-      box(faces, x, 1.5*s, z, 0.06*s, 1.5*s, 0.06*s, r, '#4A4D52');
-      var q = L(0.35, 0);
-      box(faces, q[0], 3.02*s, q[1], 0.38*s, 0.05*s, 0.06*s, r, '#4A4D52');
-      var q2 = L(0.68, 0);
-      box(faces, q2[0], 2.9*s, q2[1], 0.16*s, 0.09*s, 0.12*s, r, '#F5C860');
-    } else if (p.type === '树木') {
-      box(faces, x, 0.7*s, z, 0.13*s, 0.7*s, 0.13*s, r, '#6E4B2E');
-      box(faces, x, 1.9*s, z, 0.75*s, 0.65*s, 0.75*s, r + 15, '#4E7D46');
-      box(faces, x, 2.7*s, z, 0.5*s, 0.5*s, 0.5*s, r + 40, '#5C8F52');
-    }
-  }
+function getBones(root) {
+  const map = new Map();
+  root.traverse((c) => { if (c.isBone) map.set(c.name, c); });
+  return map;
+}
 
-  /* 相机基向量与投影 */
-  function cameraBasis(cam) {
-    var az = cam.azimuth * Math.PI / 180, el = clamp(cam.elevation, -5, 80) * Math.PI / 180;
-    var t = cam.target || [0, 1, 0], d = cam.distance;
-    var eye = [t[0] + d * Math.cos(el) * Math.sin(az), t[1] + d * Math.sin(el),
-               t[2] + d * Math.cos(el) * Math.cos(az)];
-    var fwd = [t[0]-eye[0], t[1]-eye[1], t[2]-eye[2]];
-    var fl = Math.hypot(fwd[0], fwd[1], fwd[2]) || 1; fwd = fwd.map(function (v) { return v / fl; });
-    var right = [fwd[2], 0, -fwd[0]];
-    var rl = Math.hypot(right[0], right[2]) || 1; right = [right[0]/rl, 0, right[2]/rl];
-    var up = [right[1]*fwd[2]-right[2]*fwd[1], right[2]*fwd[0]-right[0]*fwd[2], right[0]*fwd[1]-right[1]*fwd[0]];
-    return { eye: eye, fwd: fwd, right: right, up: up };
+function snapshotRest(root) {
+  const rest = new Map();
+  for (const [name, bone] of getBones(root)) {
+    rest.set(name, {
+      p: [bone.position.x, bone.position.y, bone.position.z],
+      q: [bone.quaternion.x, bone.quaternion.y, bone.quaternion.z, bone.quaternion.w],
+      s: [bone.scale.x, bone.scale.y, bone.scale.z],
+    });
   }
-  function render(ctx, w, h, scene) {
-    var meta = SCENES[scene.type] || SCENES.indoor;
-    var grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, meta.sky[0]); grad.addColorStop(1, meta.sky[1]);
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
-    var cam = scene.camera, basis = cameraBasis(cam);
-    var f = (h / 2) / Math.tan(focalToFov(cam.focal) * Math.PI / 360);
-    var project = function (p) {
-      var dx = p[0]-basis.eye[0], dy = p[1]-basis.eye[1], dz = p[2]-basis.eye[2];
-      var cz = dx*basis.fwd[0] + dy*basis.fwd[1] + dz*basis.fwd[2];
-      if (cz < 0.15) return null;
-      var cx = dx*basis.right[0] + dy*basis.right[1] + dz*basis.right[2];
-      var cy = dx*basis.up[0] + dy*basis.up[1] + dz*basis.up[2];
-      return { x: w/2 + cx * f / cz, y: h/2 - cy * f / cz, z: cz };
-    };
-    /* 地面 + 网格 */
-    var R = 16, corners = [[-R,0,-R],[R,0,-R],[R,0,R],[-R,0,R]].map(project);
-    if (corners.every(Boolean)) {
-      ctx.beginPath(); corners.forEach(function (c, i) { i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y); });
-      ctx.closePath(); ctx.fillStyle = meta.ground; ctx.fill();
-    }
-    ctx.strokeStyle = meta.grid; ctx.lineWidth = 1;
-    for (var gi = -R; gi <= R; gi += 2) {
-      [[ [gi,0,-R],[gi,0,R] ], [ [-R,0,gi],[R,0,gi] ]].forEach(function (seg) {
-        var a = project(seg[0]), b = project(seg[1]);
-        if (a && b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
-      });
-    }
-    /* 收集面并按深度排序（画家算法） */
-    var faces = [];
-    scene.props.forEach(function (p) { propFaces(faces, p); });
-    scene.persons.forEach(function (p) { personFaces(faces, p); });
-    var light = [-0.45, 0.8, 0.4];
-    var drawn = [];
-    faces.forEach(function (face) {
-      var pts = face.pts.map(project);
-      if (pts.some(function (p) { return !p; })) return;
-      var a = face.pts[0], b = face.pts[1], c = face.pts[2];
-      var u = [b[0]-a[0], b[1]-a[1], b[2]-a[2]], v = [c[0]-a[0], c[1]-a[1], c[2]-a[2]];
-      var n = [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]];
-      var nl = Math.hypot(n[0], n[1], n[2]) || 1;
-      var diff = Math.abs((n[0]*light[0] + n[1]*light[1] + n[2]*light[2]) / nl);
-      var depth = pts.reduce(function (s, p) { return s + p.z; }, 0) / pts.length;
-      drawn.push({ pts: pts, depth: depth, fill: shade(face.color, 0.62 + 0.5 * diff) });
-    });
-    drawn.sort(function (a, b) { return b.depth - a.depth; });
-    drawn.forEach(function (d) {
-      ctx.beginPath();
-      d.pts.forEach(function (p, i) { i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
-      ctx.closePath(); ctx.fillStyle = d.fill; ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,.14)'; ctx.lineWidth = 1; ctx.stroke();
-    });
-    /* 选中标记与拖拽命中点 */
-    var hits = [];
-    scene.persons.concat(scene.props).forEach(function (o) {
-      var p = project([o.x, 0.9 * (o.scale || 1), o.z]);
-      if (p) hits.push({ id: o.id, x: p.x, y: p.y });
-    });
-    return { hits: hits, basis: basis, f: f };
-  }
+  return rest;
+}
 
-  /* ---------- 关键帧 ---------- */
-  function capture(scene, time) {
-    var persons = {};
-    scene.persons.forEach(function (p) {
-      persons[p.id] = { x: p.x, z: p.z, rot: p.rot, pose: p.pose }; });
-    return { id: uid(), time: Math.round(time * 30) / 30, persons: persons,
-      camera: { azimuth: scene.camera.azimuth, elevation: scene.camera.elevation,
-        distance: scene.camera.distance, focal: scene.camera.focal } };
+function controlsForPose(poseName, animPhase, isPlaying) {
+  const base = POSES[normalizeLegacyPose(poseName)] || {};
+  const ctrl = Object.assign({}, base);
+  delete ctrl.animated;
+  delete ctrl.highArm;
+  ctrl._highArm = !!base.highArm;
+  if (base.animated === 'walk' && isPlaying) {
+    const w = Math.sin(animPhase * 4.4);
+    const w2 = Math.sin(animPhase * 4.4 + Math.PI);
+    ctrl['leftHip.pitch'] = w * 28;
+    ctrl['rightHip.pitch'] = w2 * 28;
+    ctrl['leftKnee.bend'] = Math.max(0, -w) * 32 + 6;
+    ctrl['rightKnee.bend'] = Math.max(0, -w2) * 32 + 6;
+    ctrl['leftShoulder.pitch'] = w2 * 26;
+    ctrl['rightShoulder.pitch'] = w * 26;
+    ctrl['leftElbow.bend'] = Math.max(0, w2) * 20 + 10;
+    ctrl['rightElbow.bend'] = Math.max(0, w) * 20 + 10;
+    ctrl['body.offsetY'] = Math.abs(Math.cos(animPhase * 4.4)) * 0.035;
+    ctrl['body.yaw'] = Math.sin(animPhase * 4.4) * 5;
+  } else if (base.animated === 'run' && isPlaying) {
+    const w = Math.sin(animPhase * 7.8);
+    const w2 = Math.sin(animPhase * 7.8 + Math.PI);
+    ctrl['body.pitch'] = 10;
+    ctrl['leftHip.pitch'] = w * 46;
+    ctrl['rightHip.pitch'] = w2 * 46;
+    ctrl['leftKnee.bend'] = Math.max(0, -w) * 62 + 12;
+    ctrl['rightKnee.bend'] = Math.max(0, -w2) * 62 + 12;
+    ctrl['leftShoulder.pitch'] = w2 * 48;
+    ctrl['rightShoulder.pitch'] = w * 48;
+    ctrl['leftElbow.bend'] = 68;
+    ctrl['rightElbow.bend'] = 68;
+    ctrl['body.offsetY'] = Math.abs(Math.sin(animPhase * 7.8)) * 0.09;
+  } else if (base.animated === 'wave' && isPlaying) {
+    ctrl['rightElbow.bend'] = 52 + Math.sin(animPhase * 6.5) * 22;
+    ctrl['rightShoulder.spread'] = 112 + Math.sin(animPhase * 3.25) * 8;
   }
-  function applyAt(scene, time) {
-    var kfs = scene.keyframes.slice().sort(function (a, b) { return a.time - b.time; });
-    if (!kfs.length) return;
-    var before = null, after = null;
-    kfs.forEach(function (k) { if (k.time <= time) before = k; if (!after && k.time >= time) after = k; });
-    var a = before || after, b = after || before;
-    var t = (b.time - a.time) > 0.0001 ? clamp((time - a.time) / (b.time - a.time), 0, 1) : 0;
-    scene.persons.forEach(function (p) {
-      var pa = a.persons[p.id], pb = b.persons[p.id];
-      if (pa && pb) { p.x = lerp(pa.x, pb.x, t); p.z = lerp(pa.z, pb.z, t);
-        p.rot = lerp(pa.rot, pb.rot, t); p.pose = t < 0.5 ? pa.pose : pb.pose; }
-      else if (pa || pb) { var q = pa || pb; p.x = q.x; p.z = q.z; p.rot = q.rot; p.pose = q.pose; }
-    });
-    ['azimuth', 'elevation', 'distance', 'focal'].forEach(function (k) {
-      scene.camera[k] = lerp(a.camera[k], b.camera[k], t); });
-  }
-  function cameraPrompt(scene) {
-    var cam = scene.camera, kfs = scene.keyframes.slice().sort(function (a, b) { return a.time - b.time; });
-    var move = '固定机位';
-    if (kfs.length >= 2) {
-      var a = kfs[0].camera, b = kfs[kfs.length - 1].camera, parts = [];
-      if (Math.abs(b.azimuth - a.azimuth) > 4) parts.push(b.azimuth > a.azimuth ? '机位向右环绕' : '机位向左环绕');
-      if (b.distance < a.distance - 0.4) parts.push('推近'); else if (b.distance > a.distance + 0.4) parts.push('拉远');
-      if (b.elevation > a.elevation + 4) parts.push('升起俯拍'); else if (b.elevation < a.elevation - 4) parts.push('降低机位');
-      if (Math.abs(b.focal - a.focal) > 4) parts.push(b.focal > a.focal ? '焦段变长（压缩空间）' : '焦段变短（广角扩张）');
-      var moved = scene.persons.some(function (p) {
-        var pa = kfs[0].persons[p.id], pb = kfs[kfs.length - 1].persons[p.id];
-        return pa && pb && Math.hypot(pb.x - pa.x, pb.z - pa.z) > 0.3; });
-      if (moved) parts.push('人物在画面中移动');
-      move = parts.length ? parts.join('，') : '固定机位';
-    }
-    var who = scene.persons.map(function (p) { return p.name + '（' + p.pose + '）'; }).join('、') || '无人物';
-    var props = scene.props.map(function (p) { return p.type; }).join('、') || '无道具';
-    return '场景：' + (SCENES[scene.type] || {}).name + '；人物：' + who + '；道具：' + props +
-      '；景别：' + (cam.shot || '全景') + '；焦段：' + Math.round(cam.focal) + 'mm；竖直FOV：' +
-      focalToFov(cam.focal).toFixed(1) + '°；机位距离：' + cam.distance.toFixed(1) +
-      '米；运镜：' + move + '；时长：' + scene.duration + '秒。按参考视频的构图与运镜生成。';
-  }
+  return ctrl;
+}
 
-  /* ---------- 界面 ---------- */
-  var ICON = {
-    close: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    play: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M7 4l13 8-13 8z"/></svg>',
-    pause: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 5v14M16 5v14"/></svg>',
-    cam: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 7l1.5-3h5L16 7"/></svg>',
-    film: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M16 5v14M3 10h5M3 14h5M16 10h5M16 14h5"/></svg>',
-    plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>'
+function applyRigPose(model, rest, bodyTypeId, controls) {
+  const bt = bodyTypeOf(bodyTypeId);
+  const lim = bt.limit;
+  const armLim = controls._highArm ? 165 : lim;
+  const a = (k) => rad(clamp(controls[k] || 0, -lim, lim));
+  const aArm = (k) => rad(clamp(controls[k] || 0, -armLim, armLim));
+  const neg = (v) => (v === 0 ? 0 : -v);
+  const rots = {
+    [BONES.pelvis]:        [a('body.yaw'), a('body.roll'), neg(a('body.pitch'))],
+    [BONES.spine1]:        [a('torso.yaw'), a('torso.roll'), neg(a('torso.pitch'))],
+    [BONES.head]:          [a('head.yaw'), a('head.roll'), a('head.pitch')],
+    [BONES.leftUpperArm]:  [a('leftShoulder.twist'), aArm('leftShoulder.spread'), neg(aArm('leftShoulder.pitch'))],
+    [BONES.rightUpperArm]: [a('rightShoulder.twist'), aArm('rightShoulder.spread'), neg(aArm('rightShoulder.pitch'))],
+    [BONES.leftForearm]:   [0, 0, neg(a('leftElbow.bend'))],
+    [BONES.rightForearm]:  [0, 0, neg(a('rightElbow.bend'))],
+    [BONES.leftThigh]:     [a('leftHip.twist'), neg(a('leftHip.spread')), a('leftHip.pitch')],
+    [BONES.rightThigh]:    [a('rightHip.twist'), neg(a('rightHip.spread')), a('rightHip.pitch')],
+    [BONES.leftCalf]:      [0, 0, neg(a('leftKnee.bend'))],
+    [BONES.rightCalf]:     [0, 0, neg(a('rightKnee.bend'))],
+    [BONES.leftFoot]:      [a('leftFoot.twist'), a('leftFoot.roll'), a('leftFoot.pitch')],
+    [BONES.rightFoot]:     [a('rightFoot.twist'), a('rightFoot.roll'), a('rightFoot.pitch')],
   };
-  var CSS = [
-    '.ds-root{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;',
-    'background:#F3F1EC;color:#3B3833;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}',
-    'html[data-theme="dark"] .ds-root{background:#232120;color:#EFEAE3}',
-    '.ds-head{display:flex;align-items:center;gap:8px;padding:10px 12px;flex-wrap:wrap}',
-    '.ds-title{font-weight:700;font-size:16px;margin-right:auto;display:inline-flex;align-items:center;gap:6px}',
-    '.ds-btn{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:6px 12px;border-radius:10px;',
-    'border:1px solid rgba(128,120,110,.45);background:#fff;color:#3B3833;font-size:14px;cursor:pointer;touch-action:manipulation}',
-    'html[data-theme="dark"] .ds-btn{background:#2F2C2A;color:#EFEAE3}',
-    '.ds-btn.on{background:#E85D2A;border-color:#E85D2A;color:#fff}',
-    '.ds-btn:disabled{opacity:.5}',
-    '.ds-main{flex:1;display:flex;min-height:0}',
-    '.ds-view{flex:1;position:relative;min-width:0;touch-action:none}',
-    '.ds-view canvas{position:absolute;inset:0;width:100%;height:100%;display:block}',
-    '.ds-hint{position:absolute;left:10px;bottom:8px;font-size:12px;opacity:.75;pointer-events:none}',
-    '.ds-panel{width:300px;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:12px}',
-    '.ds-card{background:#fff;border:1px solid rgba(128,120,110,.3);border-radius:12px;padding:10px}',
-    'html[data-theme="dark"] .ds-card{background:#2F2C2A}',
-    '.ds-card h4{margin:0 0 8px;font-size:14px}',
-    '.ds-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
-    '.ds-row label{font-size:13px;min-width:64px}',
-    '.ds-row input[type=range]{flex:1;min-width:90px;min-height:32px}',
-    '.ds-val{font-size:13px;min-width:74px;text-align:right;font-variant-numeric:tabular-nums}',
-    '.ds-sw{width:34px;height:34px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}',
-    '.ds-sw.on{border-color:#E85D2A}',
-    '.ds-tl{padding:8px 12px 12px}',
-    '.ds-track{position:relative;height:44px;border-radius:10px;background:rgba(128,120,110,.18);touch-action:none}',
-    '.ds-kf{position:absolute;top:50%;width:16px;height:16px;background:#E85D2A;transform:translate(-50%,-50%) rotate(45deg);',
-    'border-radius:3px;cursor:pointer;border:2px solid #fff}',
-    '.ds-kf.on{background:#2E7DA6}',
-    '.ds-head2{position:absolute;top:0;bottom:0;width:2px;background:#E85D2A;pointer-events:none}',
-    '.ds-prog{height:8px;border-radius:4px;background:rgba(128,120,110,.25);overflow:hidden;display:none}',
-    '.ds-prog i{display:block;height:100%;background:#E85D2A;width:0}',
-    '@media (max-width:760px){.ds-main{flex-direction:column}.ds-view{min-height:46vh}',
-    '.ds-panel{width:auto;flex:1}}'
-  ].join('');
+  const baseScales = { [BONES.spine1]: [1, 1.02, 1.02] };
+  const offsetY = Number.isFinite(controls['body.offsetY']) ? controls['body.offsetY'] : 0;
+  const qTmp = new THREE.Quaternion();
+  const eTmp = new THREE.Euler(0, 0, 0, 'XYZ');
 
-  function el(tag, cls, html) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (html != null) e.innerHTML = html;
-    return e;
+  for (const [name, bone] of getBones(model)) {
+    const r = rest.get(name);
+    if (!r) continue;
+    bone.position.set(r.p[0], r.p[1], r.p[2]);
+    bone.quaternion.set(r.q[0], r.q[1], r.q[2], r.q[3]);
+    bone.scale.set(r.s[0], r.s[1], r.s[2]);
+    if (name === BONES.pelvis && offsetY !== 0) {
+      bone.position.z += offsetY * METERS_TO_INCHES;
+    }
+    const sc = bt.bones[name] || baseScales[name];
+    if (sc) bone.scale.set(r.s[0] * sc[0], r.s[1] * sc[1], r.s[2] * sc[2]);
+    const rot = rots[name];
+    if (rot) {
+      eTmp.set(rot[0], rot[1], rot[2], 'XYZ');
+      bone.quaternion.multiply(qTmp.setFromEuler(eTmp));
+    }
+    const armDef = DEFAULT_ARM_POSE[name];
+    if (armDef) {
+      eTmp.set(armDef[0], armDef[1], armDef[2], 'XYZ');
+      bone.quaternion.multiply(qTmp.setFromEuler(eTmp));
+    }
   }
-  function btn(label, icon) {
-    var b = el('button', 'ds-btn', (icon || '') + '<span>' + label + '</span>');
-    b.type = 'button'; return b;
+  model.updateMatrixWorld(true);
+}
+
+function alignGround(root) {
+  const box = new THREE.Box3();
+  for (let i = 0; i < 4; i++) {
+    root.updateMatrixWorld(true);
+    box.setFromObject(root);
+    if (box.isEmpty() || !Number.isFinite(box.min.y)) break;
+    const diff = -box.min.y;
+    if (Math.abs(diff) < 1e-4) break;
+    root.position.y += diff;
+  }
+  root.updateMatrixWorld(true);
+  box.setFromObject(root);
+  return Number.isFinite(box.max.y) ? box.max.y : 1.9;
+}
+
+/* ==================== 3D 场景装饰（真实森林 / 荒原 / 街道 / 室内 / 暗棚） ==================== */
+function makeTree(height = 5.5, pine = true) {
+  const g = new THREE.Group();
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5C4030, roughness: 0.9 });
+  const trunkH = height * (pine ? 0.34 : 0.44);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, trunkH, 8), trunkMat);
+  trunk.position.y = trunkH / 2;
+  trunk.castShadow = true; trunk.receiveShadow = true;
+  g.add(trunk);
+
+  if (pine) {
+    const colors = [0x264B34, 0x2F5E3F, 0x3A704C];
+    for (let i = 0; i < 3; i++) {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(1.35 - i * 0.32, height * (0.42 - i * 0.06), 9),
+        new THREE.MeshStandardMaterial({ color: colors[i], roughness: 0.85 })
+      );
+      cone.position.y = trunkH + i * height * 0.22 + height * 0.14;
+      cone.castShadow = true; cone.receiveShadow = true;
+      g.add(cone);
+    }
+  } else {
+    const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.3, 1), new THREE.MeshStandardMaterial({ color: 0x3C6E47, roughness: 0.85 }));
+    crown.position.y = trunkH + 1.1; crown.castShadow = true; g.add(crown);
+  }
+  return g;
+}
+
+function makePropMesh(p) {
+  const g = new THREE.Group();
+  if (p.type === '松树') {
+    g.add(makeTree(5.6, true));
+  } else if (p.type === '岩石') {
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 0), new THREE.MeshStandardMaterial({ color: 0x6E6659, roughness: 0.92 }));
+    rock.scale.set(1.2, 0.72, 1.0); rock.position.y = 0.4; rock.castShadow = true; rock.receiveShadow = true;
+    g.add(rock);
+  } else if (p.type === '石门') {
+    const mat = new THREE.MeshStandardMaterial({ color: 0x8A8A91, roughness: 0.85 });
+    const l = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.8, 0.6), mat); l.position.set(-1.0, 1.4, 0); l.castShadow = true;
+    const r = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.8, 0.6), mat); r.position.set(1.0, 1.4, 0); r.castShadow = true;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.5, 0.75), mat); top.position.set(0, 2.95, 0); top.castShadow = true;
+    g.add(l, r, top);
+  } else if (p.type === '木箱') {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), new THREE.MeshStandardMaterial({ color: 0xA87A4A, roughness: 0.8 }));
+    m.position.y = 0.45; m.castShadow = true; m.receiveShadow = true; g.add(m);
+  } else if (p.type === '路灯') {
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x3E434A, roughness: 0.5, metalness: 0.6 });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.6, 8), poleMat); pole.position.y = 1.8; pole.castShadow = true;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.08), poleMat); arm.position.set(0.4, 3.55, 0);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), new THREE.MeshStandardMaterial({ color: 0xFFE699, emissive: 0xF5B942, emissiveIntensity: 1.4 })); bulb.position.set(0.82, 3.44, 0);
+    g.add(pole, arm, bulb);
+  } else if (p.type === '桌椅') {
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8F633F, roughness: 0.75 });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.85), wood); top.position.y = 0.75; top.castShadow = true;
+    g.add(top);
+    [[-0.6,-0.32],[0.6,-0.32],[-0.6,0.32],[0.6,0.32]].forEach(([x,z]) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.08), wood); leg.position.set(x, 0.375, z); leg.castShadow = true; g.add(leg);
+    });
+  }
+  return g;
+}
+
+function buildForestBackdrop() {
+  const grp = new THREE.Group();
+  /* 蜿蜒泥土小路 */
+  const pathMat = new THREE.MeshStandardMaterial({ color: 0x7A6648, roughness: 0.96 });
+  const trail = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 48), pathMat);
+  trail.rotation.x = -Math.PI / 2; trail.position.y = 0.012; trail.receiveShadow = true;
+  grp.add(trail);
+  /* 两侧森林松树 + 灌木（避开中心小路，方便角色穿梭） */
+  const spots = [
+    [-4.2, -9, 6.2, true], [4.5, -10, 6.8, true], [-6.8, -5, 7.2, true], [6.4, -4, 5.4, false],
+    [-3.6, -2.5, 5.0, false], [3.9, -1.8, 6.5, true], [-7.5, 2, 7.5, true], [7.2, 2.5, 6.0, true],
+    [-4.0, 4.5, 5.8, true], [4.2, 5.8, 5.5, false], [-6.2, 9, 6.8, true], [5.8, 9.5, 6.4, true],
+    [-9.5, -11, 7.8, true], [9.2, -8, 7.6, true], [-10, 5, 7.4, true], [10.2, 6, 7.0, true],
+    [-2.5, -14, 7.5, true], [2.4, -14.5, 6.6, true],
+  ];
+  spots.forEach(([x, z, h, pine]) => {
+    const t = makeTree(h, pine);
+    t.position.set(x, 0, z);
+    t.rotation.y = (x * 1.7 + z * 0.9);
+    grp.add(t);
+  });
+  return grp;
+}
+
+/* ==================== 导出下载工具 ==================== */
+function triggerDownload(url, filename) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/* ==================== 样式 ==================== */
+const CSS = [
+  '.ds-root{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;background:var(--bg,#111113);color:var(--text,#F4F4F5);font-family:-apple-system,"PingFang SC","Noto Sans SC",sans-serif}',
+  '.ds-head{height:54px;flex:none;display:flex;align-items:center;gap:7px;padding:0 12px;background:var(--surface,#1C1C20);border-bottom:1px solid var(--border,#2C2C34)}',
+  '.ds-brand{display:inline-flex;align-items:center;gap:6px;font-weight:800;font-size:14px;white-space:nowrap}',
+  '.ds-seg-mid{margin:0 auto;display:inline-flex;padding:3px;border-radius:10px;background:var(--subtle,#24242A);border:1px solid var(--border,#2C2C34);gap:2px}',
+  '.ds-seg-mid button{height:26px;padding:0 11px;border-radius:7px;font-size:12px;font-weight:700;color:var(--text-2,#A1A1AA);background:none;border:none;cursor:pointer}',
+  '.ds-seg-mid button.on{background:var(--surface,#1C1C20);color:var(--text,#F4F4F5);box-shadow:0 1px 4px rgba(0,0,0,.22)}',
+  '.ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:31px;padding:0 10px;border-radius:9px;font-size:12px;font-weight:700;border:1px solid var(--border,#2C2C34);background:var(--surface,#1C1C20);color:var(--text,#F4F4F5);cursor:pointer;white-space:nowrap}',
+  '.ds-btn:hover{filter:brightness(1.06)}',
+  '.ds-btn.teal{background:#0891B2;border-color:#0891B2;color:#fff}',
+  '.ds-btn.purple{background:#7C3AED;border-color:#7C3AED;color:#fff}',
+  '.ds-btn.orange{background:#F97316;border-color:#F97316;color:#fff}',
+  '.ds-btn.danger{background:#DC2626;border-color:#DC2626;color:#fff}',
+  '.ds-btn.soft{background:var(--director-soft,rgba(8,145,178,.18));border-color:var(--director-border,rgba(34,211,238,.45));color:var(--director,#22D3EE)}',
+  '.ds-btn:disabled{opacity:.5;cursor:default}',
+  '.ds-icon-btn{width:30px;height:30px;border-radius:8px;border:1px solid var(--border,#2C2C34);background:var(--surface,#1C1C20);color:var(--text-2,#A1A1AA);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}',
+  '.ds-body{flex:1;display:flex;min-height:0;gap:10px;padding:10px;overflow:hidden}',
+  '.ds-left{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;min-height:0}',
+  '.ds-stage{flex:1;min-height:240px;position:relative;border-radius:14px;overflow:hidden;border:1px solid var(--border,#2C2C34);background:#0A0B0F;touch-action:none}',
+  '.ds-stage canvas{display:block;width:100%;height:100%}',
+  '.ds-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}',
+  '.ds-name-pill{position:absolute;transform:translate(-50%,-125%);padding:2px 8px;border-radius:99px;font-size:11px;font-weight:800;background:rgba(15,17,24,.82);color:#fff;white-space:nowrap;border:1px solid rgba(255,255,255,.18);box-shadow:0 2px 6px rgba(0,0,0,.3)}',
+  '.ds-name-pill.on{background:#F97316;border-color:#fff}',
+  '.ds-safe-frame{position:absolute;inset:8%;border:1.5px dashed rgba(255,255,255,.45);pointer-events:none}',
+  '.ds-thirds{position:absolute;inset:8%;pointer-events:none;background:linear-gradient(to right,transparent 33.2%,rgba(255,255,255,.22) 33.3%,transparent 33.5%,transparent 66.5%,rgba(255,255,255,.22) 66.6%,transparent 66.8%),linear-gradient(to bottom,transparent 33.2%,rgba(255,255,255,.22) 33.3%,transparent 33.5%,transparent 66.5%,rgba(255,255,255,.22) 66.6%,transparent 66.8%)}',
+  '.ds-float-top{position:absolute;left:10px;top:10px;display:flex;gap:4px;padding:4px;border-radius:10px;background:rgba(20,22,28,.82);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.12);z-index:4}',
+  '.ds-float-top button{height:24px;padding:0 8px;border-radius:7px;font-size:11px;font-weight:700;color:#F4F4F5;background:none;border:none;cursor:pointer}',
+  '.ds-float-top button.on{background:#0891B2;color:#fff}',
+  '.ds-float-bot{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700;background:rgba(20,22,28,.82);color:#F4F4F5;pointer-events:none;border:1px solid rgba(255,255,255,.12);z-index:4}',
+  '.ds-float-bot.playing{background:#F97316;border-color:#FDBA74}',
+  '.ds-loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:10px;background:rgba(17,24,39,.88);color:#fff;font-size:12px;font-weight:700;z-index:5}',
+  '.ds-tl{flex:none;background:var(--surface,#1C1C20);border:1px solid var(--border,#2C2C34);border-radius:14px;padding:9px 12px 10px}',
+  '.ds-tl-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}',
+  '.ds-play{width:32px;height:32px;border-radius:50%;border:none;background:#0891B2;color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none}',
+  '.ds-play.playing{background:#F97316}',
+  '.ds-time{font-weight:800;font-size:12.5px;font-variant-numeric:tabular-nums;min-width:96px}',
+  '.ds-kfc{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--subtle,#24242A);color:var(--text-2,#A1A1AA)}',
+  '.ds-ruler{display:flex;justify-content:space-between;padding:0 12px 3px 102px;font-size:10px;color:var(--muted,#71717A);font-variant-numeric:tabular-nums}',
+  '.ds-tracks{position:relative;display:flex;flex-direction:column;gap:4px;touch-action:none}',
+  '.ds-track-row{display:flex;align-items:center;height:28px;border-radius:8px;background:var(--inner,#151518);border:1px solid var(--border,#2C2C34)}',
+  '.ds-track-lbl{width:94px;flex:none;padding:0 8px;font-size:10.5px;font-weight:700;color:var(--text-2,#A1A1AA);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--border,#2C2C34)}',
+  '.ds-track-lane{position:relative;flex:1;height:100%;margin:0 9px;cursor:pointer}',
+  '.ds-kf{position:absolute;top:50%;width:10px;height:10px;transform:translate(-50%,-50%) rotate(45deg);background:#0891B2;border:1.5px solid #fff;cursor:pointer;border-radius:2px;z-index:3}',
+  '.ds-kf.person{background:#F97316}',
+  '.ds-playhead{position:absolute;top:0;bottom:0;left:0;width:2px;background:#A855F7;pointer-events:none;z-index:2}',
+  '.ds-right{width:320px;flex:none;background:var(--surface,#1C1C20);border:1px solid var(--border,#2C2C34);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;overflow-y:auto}',
+  '.ds-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}',
+  '.ds-tabs button{height:27px;border-radius:8px;font-size:12px;font-weight:700;background:var(--inner,#151518);color:var(--muted,#71717A);border:none;cursor:pointer}',
+  '.ds-tabs button.on{background:var(--director-soft,rgba(8,145,178,.22));color:var(--director,#22D3EE)}',
+  '.ds-sec-lbl{font-size:11px;font-weight:700;color:var(--muted,#71717A);margin-top:2px}',
+  '.ds-pills{display:flex;flex-wrap:wrap;gap:5px}',
+  '.ds-pill{height:25px;padding:0 9px;border-radius:8px;font-size:11.5px;font-weight:700;border:1px solid var(--border,#2C2C34);background:var(--inner,#151518);color:var(--text,#F4F4F5);cursor:pointer}',
+  '.ds-pill.on{background:#0891B2;border-color:#0891B2;color:#fff}',
+  '.ds-swatch{width:24px;height:24px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}',
+  '.ds-swatch.on{border-color:#fff;box-shadow:0 0 0 2px #0891B2}',
+  '.ds-slider-box{padding:7px 10px;border-radius:10px;background:var(--inner,#151518);border:1px solid var(--border,#2C2C34)}',
+  '.ds-slider-top{display:flex;justify-content:space-between;font-size:11.5px;font-weight:700;margin-bottom:2px}',
+  '.ds-slider-top span:last-child{color:#0891B2;font-variant-numeric:tabular-nums}',
+  '.ds-slider-box input[type=range]{width:100%;accent-color:#0891B2}',
+  '.ds-slider-note{font-size:10px;color:var(--muted,#71717A);margin-top:2px}',
+  '.ds-obj-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:var(--inner,#151518);border:1px solid var(--border,#2C2C34);cursor:pointer}',
+  '.ds-obj-item.on{background:var(--director-soft,rgba(8,145,178,.22));border-color:var(--director-border,#22D3EE)}',
+  '.ds-obj-item strong{display:block;font-size:11.5px}',
+  '.ds-obj-item span{display:block;font-size:10px;color:var(--muted,#71717A)}',
+  '.ds-prompt-box{margin-top:auto;padding:8px 10px;border-radius:10px;background:var(--inner,#151518);border:1px solid var(--border,#2C2C34);font-size:11px;line-height:1.45;color:var(--text-2,#A1A1AA)}',
+  '.ds-prompt-box strong{display:block;font-size:10.5px;color:#0891B2;margin-bottom:2px}',
+  '.ds-prog{height:6px;border-radius:99px;background:var(--subtle,#24242A);overflow:hidden;display:none;margin-top:5px}',
+  '.ds-prog i{display:block;height:100%;width:0;background:#7C3AED}',
+  '.ds-status-row{font-size:11px;color:var(--muted,#71717A);margin-top:4px;display:flex;justify-content:space-between;gap:8px;align-items:center}',
+  '.ds-mob-foot,.ds-mob-only{display:none}',
+  '@media (max-width:760px){',
+  '  .ds-desk-only{display:none !important}',
+  '  .ds-mob-only{display:inline-flex}',
+  '  .ds-body{flex-direction:column;padding:8px;overflow-y:auto}',
+  '  .ds-stage{height:260px;min-height:260px;flex:none}',
+  '  .ds-ruler{display:none}',
+  '  .ds-track-lbl{width:56px;font-size:9.5px}',
+  '  .ds-right{width:auto;flex:none;overflow:visible}',
+  '  .ds-mob-foot{display:flex;gap:7px;padding:9px 10px calc(9px + env(safe-area-inset-bottom));background:var(--surface,#1C1C20);border-top:1px solid var(--border,#2C2C34)}',
+  '  .ds-mob-foot .ds-btn{flex:1;height:38px;border-radius:11px}',
+  '}'
+].join('\n');
+
+const el = (tag, cls, html) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html != null) e.innerHTML = html;
+  return e;
+};
+
+/* ==================== 关键帧插值 ==================== */
+function captureKeyframe(scene, t) {
+  const persons = {};
+  scene.persons.forEach((p) => { persons[p.id] = { x: p.x, z: p.z, rot: p.rot, pose: p.pose }; });
+  return {
+    id: uid('k'),
+    time: Number(t.toFixed(2)),
+    persons,
+    camera: { azimuth: scene.camera.azimuth, elevation: scene.camera.elevation, distance: scene.camera.distance, focal: scene.camera.focal },
+  };
+}
+
+function applyAt(scene, t) {
+  const kfs = (scene.keyframes || []).slice().sort((a, b) => a.time - b.time);
+  if (!kfs.length) return;
+  let a = null, b = null;
+  for (const k of kfs) {
+    if (k.time <= t) a = k;
+    if (!b && k.time >= t) b = k;
+  }
+  a = a || b; b = b || a;
+  const r = (b.time - a.time) > 1e-4 ? clamp((t - a.time) / (b.time - a.time), 0, 1) : 0;
+  scene.persons.forEach((p) => {
+    const pa = a.persons[p.id], pb = b.persons[p.id];
+    if (pa && pb) {
+      p.x = lerp(pa.x, pb.x, r);
+      p.z = lerp(pa.z, pb.z, r);
+      p.rot = lerp(pa.rot, pb.rot, r);
+      p.pose = r < 0.5 ? pa.pose : pb.pose;
+    } else if (pa || pb) {
+      const q = pa || pb;
+      p.x = q.x; p.z = q.z; p.rot = q.rot; p.pose = q.pose;
+    }
+  });
+  ['azimuth', 'elevation', 'distance', 'focal'].forEach((k) => {
+    scene.camera[k] = lerp(a.camera[k], b.camera[k], r);
+  });
+}
+
+function buildCameraPrompt(scene) {
+  const cam = scene.camera;
+  const kfs = (scene.keyframes || []).slice().sort((a, b) => a.time - b.time);
+  let move = '固定机位';
+  if (kfs.length >= 2) {
+    const a = kfs[0].camera, b = kfs[kfs.length - 1].camera, parts = [];
+    if (Math.abs(b.azimuth - a.azimuth) > 5) parts.push(b.azimuth > a.azimuth ? '向右环绕跟拍' : '向左环绕跟拍');
+    if (b.distance < a.distance - 0.5) parts.push('推近');
+    else if (b.distance > a.distance + 0.5) parts.push('拉远');
+    if (Math.abs(b.focal - a.focal) > 4) parts.push(`焦段 ${Math.round(a.focal)}→${Math.round(b.focal)}mm`);
+    const walked = scene.persons.some((p) => {
+      const pa = kfs[0].persons[p.id], pb = kfs[kfs.length - 1].persons[p.id];
+      return pa && pb && Math.hypot(pb.x - pa.x, pb.z - pa.z) > 0.6;
+    });
+    if (walked) parts.push('人物沿路径移动');
+    move = parts.length ? parts.join('，') : '微幅呼吸运镜';
+  }
+  const activeCount = scene.persons.filter((p) => p.visible !== false).length;
+  const first = scene.persons[0];
+  const who = activeCount > 2
+    ? `${activeCount} 名素体群演阵列`
+    : scene.persons.filter((p) => p.visible !== false).map((p) => `${p.name}(${bodyTypeOf(p.bodyType).label}·${normalizeLegacyPose(p.pose)})`).join('、') || '无人物';
+  return `${(SCENES[scene.type] || SCENES.forest).name}场景，${who}；${cam.shot || '全景'} ${Math.round(cam.focal)}mm（竖直 FOV ${focalToFov(cam.focal).toFixed(0)}°），距主体 ${cam.distance.toFixed(1)}m，运镜：${move}，时长 ${scene.duration} 秒（0–60s 可调）。严格参考导出的运镜视频生成。`;
+}
+
+/* ==================== 打开导演台 ==================== */
+export function open(node, opts = {}) {
+  const saved = node && node.config && node.config.director;
+  let scene = saved && Array.isArray(saved.persons) ? cloneData(saved) : defaultScene('forest');
+  if (!scene.keyframes) scene.keyframes = [];
+  if (!scene.camera.target) scene.camera.target = [0, 1.0, 0];
+  if (!SCENES[scene.type]) scene.type = 'forest';
+  scene.duration = clamp(Number(scene.duration) || 10, 1, 60);
+  if (scene.showLabels == null) scene.showLabels = true;
+  scene.persons.forEach((p) => {
+    if (!p.bodyType) p.bodyType = 'mannequin';
+    p.pose = normalizeLegacyPose(p.pose);
+    if (p.visible == null) p.visible = true;
+  });
+
+  let selectedId = scene.persons[0]?.id || null;
+  let activeTab = 'camera'; // camera | person | prop | scene
+  let directorView = false;
+  let showGrid = true;
+  let playing = false;
+  let looping = true;
+  let playTime = 0; // 真实连续浮点时间！不再被 Math.round 归零冻结
+  let lastFrameTs = 0;
+  let rafId = 0;
+  let baseGltf = null;
+  let exporting = false;
+  let cancelExport = false;
+
+  if (!document.getElementById('ds-v3-style')) {
+    const st = el('style'); st.id = 'ds-v3-style'; st.textContent = CSS; document.head.appendChild(st);
   }
 
-  function open(node, opts) {
-    opts = opts || {};
-    var saved = node && node.config && node.config.director;
-    var scene = saved && saved.persons ? clone(saved) : preset('indoor');
-    if (!scene.keyframes) scene.keyframes = [];
-    if (!scene.camera.target) scene.camera.target = [0, 1, 0];
-    var selectedId = scene.persons[0] ? scene.persons[0].id : null;
-    var time = 0, playing = false, looping = true, raf = 0, lastTs = 0;
-    var exporting = false, cancelExport = false, lastHits = [], lastBasis = null, lastF = 1;
+  /* ---------- DOM ---------- */
+  const root = el('div', 'ds-root');
+  const head = el('header', 'ds-head');
+  const backBtn = el('button', 'ds-btn', '✕ <span class="ds-desk-only">返回画布</span>');
+  const brand = el('div', 'ds-brand', `3D 导演台 · <span id="dsScName">${SCENES[scene.type].name}</span>`);
+  const segMid = el('div', 'ds-seg-mid ds-desk-only');
+  const dirViewBtn = el('button', '', '导演视角');
+  const camViewBtn = el('button', 'on', '机位视角');
+  segMid.append(dirViewBtn, camViewBtn);
+  const mobViewBtn = el('button', 'ds-btn soft ds-mob-only', '机位视角');
+  const themeBtn = el('button', 'ds-icon-btn', document.documentElement.getAttribute('data-theme') === 'dark' ? '☀' : '☾');
+  const saveBtnTop = el('button', 'ds-btn ds-desk-only', '保存');
+  const pngBtnTop = el('button', 'ds-btn teal ds-desk-only', '导出构图图');
+  const vidBtnTop = el('button', 'ds-btn purple ds-desk-only', '导出参考视频');
+  head.append(backBtn, brand, segMid, mobViewBtn, themeBtn, saveBtnTop, pngBtnTop, vidBtnTop);
+  root.appendChild(head);
 
-    if (!document.getElementById('ds-style')) {
-      var st = el('style'); st.id = 'ds-style'; st.textContent = CSS; document.head.appendChild(st);
-    }
-    var root = el('div', 'ds-root');
-    var head = el('div', 'ds-head');
-    head.appendChild(el('span', 'ds-title', ICON.cam + '<span>导演台</span>'));
-    var sceneBtns = {};
-    Object.keys(SCENES).forEach(function (k) {
-      var b = btn(SCENES[k].name);
-      b.onclick = function () {
-        var keep = { camera: scene.camera, duration: scene.duration };
-        scene = preset(k); scene.camera = keep.camera; scene.duration = keep.duration;
-        selectedId = scene.persons[0].id; time = 0; syncAll();
-      };
-      sceneBtns[k] = b; head.appendChild(b);
-    });
-    var closeBtn = btn('关闭保存', ICON.close); head.appendChild(closeBtn);
-    root.appendChild(head);
+  const body = el('div', 'ds-body');
+  const left = el('div', 'ds-left');
+  const stage = el('div', 'ds-stage');
+  const labelsLayer = el('div', 'ds-labels');
+  const safeFrame = el('div', 'ds-safe-frame');
+  const thirds = el('div', 'ds-thirds');
+  const loadingEl = el('div', 'ds-loading', '正在加载 UE 人偶 3D 模型 (733KB)…');
 
-    var main = el('div', 'ds-main');
-    var view = el('div', 'ds-view');
-    var canvas = el('canvas'); view.appendChild(canvas);
-    view.appendChild(el('div', 'ds-hint', '单指拖空处旋转机位 · 拖人物/道具摆位 · 双指或滚轮缩放'));
-    main.appendChild(view);
-    var panel = el('div', 'ds-panel');
-    main.appendChild(panel);
-    root.appendChild(main);
+  const floatTop = el('div', 'ds-float-top');
+  const ftPerson = el('button', '', '+ 角色');
+  const ftCrowd = el('button', '', '+ 阵列');
+  const ftGlb = el('button', '', '导入GLB');
+  const ftGrid = el('button', 'on', '九宫格');
+  const ftLbl = el('button', scene.showLabels ? 'on' : '', '标签');
+  floatTop.append(ftPerson, ftCrowd, ftGlb, ftGrid, ftLbl);
+  const floatBot = el('div', 'ds-float-bot', '');
+  stage.append(labelsLayer, safeFrame, thirds, floatTop, floatBot, loadingEl);
+  left.appendChild(stage);
 
-    /* 面板：人物 / 道具 / 选中 / 机位 */
-    var cardPerson = el('div', 'ds-card', '<h4>人物</h4>');
-    var rowP = el('div', 'ds-row');
-    var addPerson = btn('添加人物', ICON.plus);
-    addPerson.onclick = function () {
-      var n = scene.persons.length + 1;
-      var p = { id: uid(), name: '人物' + n, x: (n - 1) * 1.2 - 0.6, z: 0.4, rot: 0,
-        scale: 1, pose: '站', color: COLORS[(n - 1) % COLORS.length] };
-      scene.persons.push(p); selectedId = p.id; syncAll();
-    };
-    var delPerson = btn('删除选中人物');
-    delPerson.onclick = function () {
-      scene.persons = scene.persons.filter(function (p) { return p.id !== selectedId; });
-      selectedId = scene.persons[0] ? scene.persons[0].id : null; syncAll();
-    };
-    rowP.appendChild(addPerson); rowP.appendChild(delPerson); cardPerson.appendChild(rowP);
-    var poseRow = el('div', 'ds-row'); poseRow.style.marginTop = '8px';
-    var poseBtns = {};
-    POSES.forEach(function (pose) {
-      var b = btn(pose);
-      b.onclick = function () { var p = selPerson(); if (p) { p.pose = pose; syncAll(); } };
-      poseBtns[pose] = b; poseRow.appendChild(b);
-    });
-    cardPerson.appendChild(poseRow);
-    var colorRow = el('div', 'ds-row'); colorRow.style.marginTop = '8px';
-    colorRow.appendChild(el('label', null, '衣服颜色'));
-    var swatches = COLORS.map(function (c) {
-      var b = el('button', 'ds-sw'); b.type = 'button'; b.style.background = c;
-      b.onclick = function () { var p = selPerson(); if (p) { p.color = c; syncAll(); } };
-      colorRow.appendChild(b); return b;
-    });
-    cardPerson.appendChild(colorRow);
-    panel.appendChild(cardPerson);
-
-    var cardProp = el('div', 'ds-card', '<h4>道具</h4>');
-    var rowProp = el('div', 'ds-row');
-    PROP_TYPES.forEach(function (t) {
-      var b = btn(t, ICON.plus);
-      b.onclick = function () {
-        var p = { id: uid(), type: t, x: Math.random() * 2 - 1, z: -0.8, rot: 0, scale: 1 };
-        scene.props.push(p); selectedId = p.id; syncAll();
-      };
-      rowProp.appendChild(b);
-    });
-    var delProp = btn('删除选中道具');
-    delProp.onclick = function () {
-      scene.props = scene.props.filter(function (p) { return p.id !== selectedId; });
-      selectedId = scene.persons[0] ? scene.persons[0].id : null; syncAll();
-    };
-    rowProp.appendChild(delProp); cardProp.appendChild(rowProp);
-    panel.appendChild(cardProp);
-
-    var cardSel = el('div', 'ds-card', '<h4>选中对象</h4>');
-    var selName = el('div', null, '未选中'); selName.style.fontSize = '13px';
-    cardSel.appendChild(selName);
-    function sliderRow(card, label, min, max, step, get, set, fmt) {
-      var row = el('div', 'ds-row');
-      row.appendChild(el('label', null, label));
-      var input = el('input'); input.type = 'range';
-      input.min = min; input.max = max; input.step = step;
-      var val = el('span', 'ds-val');
-      input.oninput = function () { set(parseFloat(input.value)); val.textContent = fmt(get()); draw(); };
-      row.appendChild(input); row.appendChild(val); card.appendChild(row);
-      return { sync: function () { input.value = get(); val.textContent = fmt(get()); } };
-    }
-    var selObj = function () {
-      return scene.persons.concat(scene.props).filter(function (o) { return o.id === selectedId; })[0] || null; };
-    var selPerson = function () {
-      return scene.persons.filter(function (p) { return p.id === selectedId; })[0] || null; };
-    var rotSlider = sliderRow(cardSel, '朝向', -180, 180, 1,
-      function () { var o = selObj(); return o ? o.rot : 0; },
-      function (v) { var o = selObj(); if (o) o.rot = v; },
-      function (v) { return Math.round(v) + '°'; });
-    var scaleSlider = sliderRow(cardSel, '大小', 0.4, 2.2, 0.05,
-      function () { var o = selObj(); return o ? o.scale : 1; },
-      function (v) { var o = selObj(); if (o) o.scale = v; },
-      function (v) { return v.toFixed(2) + '×'; });
-    panel.appendChild(cardSel);
-
-    var cardCam = el('div', 'ds-card', '<h4>机位</h4>');
-    var shotRow = el('div', 'ds-row'); var shotBtns = {};
-    Object.keys(SHOTS).forEach(function (name) {
-      var b = btn(name);
-      b.onclick = function () {
-        scene.camera.shot = name; scene.camera.distance = SHOTS[name]; syncAll(); };
-      shotBtns[name] = b; shotRow.appendChild(b);
-    });
-    cardCam.appendChild(shotRow);
-    /* 焦段与 FOV 双显示同步：FOV = 2*atan(12/focal)，竖直方向 */
-    var focalSlider = sliderRow(cardCam, '焦段', 14, 135, 1,
-      function () { return scene.camera.focal; },
-      function (v) { scene.camera.focal = v; },
-      function (v) { return Math.round(v) + 'mm · ' + focalToFov(v).toFixed(1) + '°'; });
-    var distSlider = sliderRow(cardCam, '机位距离', 1.2, 24, 0.1,
-      function () { return scene.camera.distance; },
-      function (v) { scene.camera.distance = v; scene.camera.shot = '自定义'; },
-      function (v) { return v.toFixed(1) + ' 米'; });
-    cardCam.appendChild(el('div', null,
-      'FOV 为竖直视角，按 24mm 画幅高换算：FOV = 2·atan(12 ÷ 焦段)。'));
-    cardCam.lastChild.style.cssText = 'font-size:12px;opacity:.75;margin-top:6px';
-    panel.appendChild(cardCam);
-
-    var cardExport = el('div', 'ds-card', '<h4>导出（双端口回填）</h4>');
-    var rowEx = el('div', 'ds-row');
-    var pngBtn = btn('导出构图图', ICON.cam);
-    var vidBtn = btn('导出参考视频', ICON.film);
-    var cancelBtn = btn('取消导出'); cancelBtn.style.display = 'none';
-    rowEx.appendChild(pngBtn); rowEx.appendChild(vidBtn); rowEx.appendChild(cancelBtn);
-    cardExport.appendChild(rowEx);
-    var prog = el('div', 'ds-prog', '<i></i>'); prog.style.marginTop = '8px';
-    cardExport.appendChild(prog);
-    var exNote = el('div', null, '构图图 1280×720 PNG；参考视频按时间线逐帧录制，优先 MP4(H.264)，不支持时降级 WebM 并标注。');
-    exNote.style.cssText = 'font-size:12px;opacity:.75;margin-top:6px';
-    cardExport.appendChild(exNote);
-    panel.appendChild(cardExport);
-
-    /* 时间线 */
-    var tl = el('div', 'ds-tl');
-    var tlRow = el('div', 'ds-row');
-    var playBtn = btn('播放', ICON.play);
-    var loopBtn = btn('循环'); loopBtn.classList.add('on');
-    var kfAdd = btn('在此刻加关键帧', ICON.plus);
-    var kfDel = btn('删除附近关键帧');
-    var timeLabel = el('span', 'ds-val', '0.0 / 5.0 秒');
-    tlRow.appendChild(playBtn); tlRow.appendChild(loopBtn);
-    tlRow.appendChild(kfAdd); tlRow.appendChild(kfDel); tlRow.appendChild(timeLabel);
-    var durRow = el('div', 'ds-row');
-    durRow.appendChild(el('label', null, '时长'));
-    var durInput = el('input'); durInput.type = 'range';
-    durInput.min = 1; durInput.max = 15; durInput.step = 0.5;
-    var durVal = el('span', 'ds-val');
-    durInput.oninput = function () {
-      scene.duration = parseFloat(durInput.value);
-      scene.keyframes = scene.keyframes.filter(function (k) { return k.time <= scene.duration; });
-      time = Math.min(time, scene.duration); syncAll();
-    };
-    durRow.appendChild(durInput); durRow.appendChild(durVal);
-    tl.appendChild(tlRow); tl.appendChild(durRow);
-    var track = el('div', 'ds-track'); track.style.marginTop = '6px';
-    var playhead = el('div', 'ds-head2'); track.appendChild(playhead);
-    tl.appendChild(track);
-    root.appendChild(tl);
-    document.body.appendChild(root);
-
-    function draw() {
-      var r = view.getBoundingClientRect();
-      var dpr = Math.min(window.devicePixelRatio || 1, 2);
-      var w = Math.max(50, Math.round(r.width)), h = Math.max(50, Math.round(r.height));
-      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-        canvas.width = w * dpr; canvas.height = h * dpr;
-      }
-      var ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      var out = render(ctx, w, h, scene);
-      lastHits = out.hits; lastBasis = out.basis; lastF = out.f;
-      var sel = lastHits.filter(function (x) { return x.id === selectedId; })[0];
-      if (sel) {
-        ctx.beginPath(); ctx.arc(sel.x, sel.y, 30, 0, Math.PI * 2);
-        ctx.strokeStyle = '#E85D2A'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke();
-        ctx.setLineDash([]);
-      }
-    }
-    function syncTimeline() {
-      track.querySelectorAll('.ds-kf').forEach(function (e) { e.remove(); });
-      scene.keyframes.forEach(function (k) {
-        var m = el('div', 'ds-kf' + (Math.abs(k.time - time) < 0.02 ? ' on' : ''));
-        m.style.left = (k.time / scene.duration * 100) + '%';
-        m.title = k.time.toFixed(2) + ' 秒';
-        m.onpointerdown = function (ev) {
-          ev.stopPropagation(); time = k.time; applyAt(scene, time); syncAll(); };
-        track.appendChild(m);
-      });
-      playhead.style.left = (time / scene.duration * 100) + '%';
-      timeLabel.textContent = time.toFixed(1) + ' / ' + scene.duration.toFixed(1) + ' 秒';
-      durInput.value = scene.duration; durVal.textContent = scene.duration.toFixed(1) + ' 秒';
-    }
-    function syncAll() {
-      Object.keys(sceneBtns).forEach(function (k) {
-        sceneBtns[k].classList.toggle('on', scene.type === k); });
-      var p = selPerson(), o = selObj();
-      Object.keys(poseBtns).forEach(function (k) {
-        poseBtns[k].classList.toggle('on', !!p && p.pose === k);
-        poseBtns[k].disabled = !p; });
-      swatches.forEach(function (b, i) {
-        b.classList.toggle('on', !!p && p.color === COLORS[i]); b.disabled = !p; });
-      selName.textContent = o ? ('已选中：' + (o.name || o.type) +
-        '（位置 ' + o.x.toFixed(1) + ', ' + o.z.toFixed(1) + '）') : '未选中（点画面中的人物或道具）';
-      Object.keys(shotBtns).forEach(function (k) {
-        shotBtns[k].classList.toggle('on', scene.camera.shot === k); });
-      rotSlider.sync(); scaleSlider.sync(); focalSlider.sync(); distSlider.sync();
-      syncTimeline(); draw();
-    }
-
-    /* 播放：30fps 吸附 */
-    function tick(ts) {
-      if (!playing) return;
-      if (lastTs) {
-        time += (ts - lastTs) / 1000;
-        if (time >= scene.duration) {
-          if (looping) time = time % scene.duration;
-          else { time = scene.duration; setPlaying(false); }
-        }
-        time = Math.round(time * 30) / 30;
-        applyAt(scene, time); syncAll();
-      }
-      lastTs = ts;
-      if (playing) raf = requestAnimationFrame(tick);
-    }
-    function setPlaying(v) {
-      playing = v; lastTs = 0;
-      playBtn.innerHTML = (v ? ICON.pause : ICON.play) + '<span>' + (v ? '暂停' : '播放') + '</span>';
-      if (v) raf = requestAnimationFrame(tick); else cancelAnimationFrame(raf);
-    }
-    playBtn.onclick = function () {
-      if (!playing && time >= scene.duration) time = 0;
-      setPlaying(!playing);
-    };
-    loopBtn.onclick = function () { looping = !looping; loopBtn.classList.toggle('on', looping); };
-    kfAdd.onclick = function () {
-      var t = Math.round(time * 30) / 30;
-      scene.keyframes = scene.keyframes.filter(function (k) { return Math.abs(k.time - t) > 0.001; });
-      scene.keyframes.push(capture(scene, t));
-      scene.keyframes.sort(function (a, b) { return a.time - b.time; });
+  /* 时间线 (0–60 秒) */
+  const tl = el('div', 'ds-tl');
+  const tlBar = el('div', 'ds-tl-bar');
+  const playBtn = el('button', 'ds-play', '▶');
+  const loopBtn = el('button', 'ds-btn soft', '循环');
+  const timeLbl = el('span', 'ds-time', '00.0 / 10.0s');
+  const kfCountLbl = el('span', 'ds-kfc', '◆ 0 帧');
+  const durQuick = el('div', 'ds-pills ds-desk-only');
+  [5, 10, 15, 30, 60].forEach((d) => {
+    const b = el('button', 'ds-pill' + (scene.duration === d ? ' on' : ''), d + 's');
+    b.onclick = () => {
+      scene.duration = d;
+      scene.keyframes = scene.keyframes.filter((k) => k.time <= d);
+      playTime = Math.min(playTime, d);
       syncAll();
     };
-    kfDel.onclick = function () {
-      if (!scene.keyframes.length) return;
-      var nearest = scene.keyframes.slice().sort(function (a, b) {
-        return Math.abs(a.time - time) - Math.abs(b.time - time); })[0];
-      scene.keyframes = scene.keyframes.filter(function (k) { return k.id !== nearest.id; });
-      syncAll();
-    };
-    var scrubbing = false;
-    function scrubTo(ev) {
-      var r = track.getBoundingClientRect();
-      var ratio = clamp((ev.clientX - r.left) / r.width, 0, 1);
-      time = Math.round(ratio * scene.duration * 30) / 30;
-      applyAt(scene, time); syncAll();
-    }
-    track.onpointerdown = function (ev) { scrubbing = true; track.setPointerCapture(ev.pointerId); scrubTo(ev); };
-    track.onpointermove = function (ev) { if (scrubbing) scrubTo(ev); };
-    track.onpointerup = function () { scrubbing = false; };
+    durQuick.appendChild(b);
+  });
+  const spacer = el('span'); spacer.style.marginLeft = 'auto';
+  const kfDelBtn = el('button', 'ds-btn ds-desk-only', '删最近帧');
+  const kfAddBtn = el('button', 'ds-btn teal', '◆ 打关键帧');
+  tlBar.append(playBtn, loopBtn, timeLbl, kfCountLbl, durQuick, spacer, kfDelBtn, kfAddBtn);
 
-    /* 视口手势：拖对象（地面平面）/ 拖空处环绕 / 双指缩放 / 滚轮 */
-    var pointers = new Map(), dragObj = null, pinchDist = 0;
-    function groundPoint(ev) {
-      if (!lastBasis) return null;
-      var r = canvas.getBoundingClientRect();
-      var nx = (ev.clientX - r.left - r.width / 2) / lastF;
-      var ny = (r.height / 2 - (ev.clientY - r.top)) / lastF;
-      var dir = [0, 1, 2].map(function (i) {
-        return lastBasis.fwd[i] + lastBasis.right[i] * nx + lastBasis.up[i] * ny; });
-      if (Math.abs(dir[1]) < 0.0001) return null;
-      var t = -lastBasis.eye[1] / dir[1];
-      if (t <= 0) return null;
-      return [lastBasis.eye[0] + dir[0] * t, lastBasis.eye[2] + dir[2] * t];
+  const ruler = el('div', 'ds-ruler');
+  const tracks = el('div', 'ds-tracks');
+  const camRow = el('div', 'ds-track-row');
+  camRow.appendChild(el('div', 'ds-track-lbl', '主机位轨道'));
+  const camLane = el('div', 'ds-track-lane');
+  const camHead = el('div', 'ds-playhead'); camLane.appendChild(camHead);
+  camRow.appendChild(camLane);
+
+  const perRow = el('div', 'ds-track-row');
+  perRow.appendChild(el('div', 'ds-track-lbl', '角色/阵列轨道'));
+  const perLane = el('div', 'ds-track-lane');
+  const perHead = el('div', 'ds-playhead'); perLane.appendChild(perHead);
+  perRow.appendChild(perLane);
+  tracks.append(camRow, perRow);
+
+  const prog = el('div', 'ds-prog', '<i></i>');
+  const statusRow = el('div', 'ds-status-row');
+  const statusText = el('span', '', '就绪：支持 0–60 秒时间线播放与 1280×720 导出');
+  const cancelBtn = el('button', 'ds-btn danger', '取消录制'); cancelBtn.style.display = 'none';
+  statusRow.append(statusText, cancelBtn);
+  tl.append(tlBar, ruler, tracks, prog, statusRow);
+  left.appendChild(tl);
+  body.appendChild(left);
+
+  /* 右侧检查器 */
+  const right = el('aside', 'ds-right');
+  const tabBar = el('div', 'ds-tabs');
+  const tabBtns = {};
+  [['camera', '机位'], ['person', '角色'], ['prop', '道具'], ['scene', '场景']].forEach(([k, lbl]) => {
+    const b = el('button', k === activeTab ? 'on' : '', lbl);
+    b.onclick = () => { activeTab = k; renderInspector(); };
+    tabBtns[k] = b; tabBar.appendChild(b);
+  });
+  const inspBody = el('div'); inspBody.style.cssText = 'display:flex;flex-direction:column;gap:7px';
+  const promptBox = el('div', 'ds-prompt-box');
+  right.append(tabBar, inspBody, promptBox);
+  body.appendChild(right);
+  root.appendChild(body);
+
+  const mobFoot = el('div', 'ds-mob-foot');
+  const mobSave = el('button', 'ds-btn', '保存');
+  const mobPng = el('button', 'ds-btn teal', '导出构图图');
+  const mobVid = el('button', 'ds-btn purple', '导出参考视频');
+  mobFoot.append(mobSave, mobPng, mobVid);
+  root.appendChild(mobFoot);
+
+  const glbInput = el('input'); glbInput.type = 'file'; glbInput.accept = '.glb'; glbInput.hidden = true;
+  root.appendChild(glbInput);
+  document.body.appendChild(root);
+
+  /* ---------- Three.js 场景搭建 ---------- */
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  stage.insertBefore(renderer.domElement, stage.firstChild);
+
+  const threeScene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(focalToFov(scene.camera.focal), 16 / 9, 0.1, 200);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.maxPolarAngle = Math.PI * 0.49;
+
+  /* 柔和三点布光 */
+  const hemiLight = new THREE.HemisphereLight(0xFFFFFF, 0x3D3E45, 1.05);
+  threeScene.add(hemiLight);
+  const sunLight = new THREE.DirectionalLight(0xFFF6E6, 1.85);
+  sunLight.position.set(10, 16, 10);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.camera.near = 1;
+  sunLight.shadow.camera.far = 60;
+  sunLight.shadow.camera.left = -18; sunLight.shadow.camera.right = 18;
+  sunLight.shadow.camera.top = 18; sunLight.shadow.camera.bottom = -18;
+  threeScene.add(sunLight);
+  const rimLight = new THREE.DirectionalLight(0x88CCFF, 0.55);
+  rimLight.position.set(-10, 8, -10);
+  threeScene.add(rimLight);
+
+  let groundMesh = null, gridHelper = null, envGroup = null, pathLine = null, camCone = null;
+  const personEntries = new Map(); // id -> { root, model, rest, materials, bodyType, height, labelEl }
+  const propEntries = new Map();   // id -> Group
+  const customModels = [];
+
+  function rebuildEnvironment() {
+    if (groundMesh) threeScene.remove(groundMesh);
+    if (gridHelper) threeScene.remove(gridHelper);
+    if (envGroup) threeScene.remove(envGroup);
+    const meta = SCENES[scene.type] || SCENES.forest;
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const bgHex = isDark ? meta.bgDark : meta.bg;
+    threeScene.background = new THREE.Color(bgHex);
+    threeScene.fog = meta.fog > 0 ? new THREE.FogExp2(bgHex, meta.fog) : null;
+
+    groundMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(120, 120),
+      new THREE.MeshStandardMaterial({ color: meta.ground, roughness: 0.95 })
+    );
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.receiveShadow = true;
+    threeScene.add(groundMesh);
+
+    gridHelper = new THREE.GridHelper(60, 60, meta.grid, meta.grid);
+    gridHelper.material.transparent = true;
+    gridHelper.material.opacity = scene.type === 'studio' ? 0.5 : 0.22;
+    gridHelper.position.y = 0.008;
+    threeScene.add(gridHelper);
+
+    envGroup = new THREE.Group();
+    if (scene.type === 'forest') envGroup.add(buildForestBackdrop());
+    threeScene.add(envGroup);
+  }
+
+  function buildOrSyncPerson(p) {
+    let entry = personEntries.get(p.id);
+    if (entry && entry.bodyType !== p.bodyType) {
+      threeScene.remove(entry.root);
+      entry.labelEl.remove();
+      personEntries.delete(p.id);
+      entry = null;
     }
-    canvas.onpointerdown = function (ev) {
-      canvas.setPointerCapture(ev.pointerId);
-      pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-      if (pointers.size === 1) {
-        var r = canvas.getBoundingClientRect();
-        var px = ev.clientX - r.left, py = ev.clientY - r.top;
-        var hit = lastHits.slice().sort(function (a, b) {
-          return Math.hypot(a.x - px, a.y - py) - Math.hypot(b.x - px, b.y - py); })[0];
-        if (hit && Math.hypot(hit.x - px, hit.y - py) < 44) {
-          selectedId = hit.id; dragObj = selObj(); syncAll();
-        } else dragObj = null;
-      } else if (pointers.size === 2) {
-        var pts = Array.from(pointers.values());
-        pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        dragObj = null;
-      }
-    };
-    canvas.onpointermove = function (ev) {
-      if (!pointers.has(ev.pointerId)) return;
-      var prev = pointers.get(ev.pointerId);
-      var dx = ev.clientX - prev.x, dy = ev.clientY - prev.y;
-      pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-      if (pointers.size === 2) {
-        var pts = Array.from(pointers.values());
-        var d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        if (pinchDist > 0 && d > 0) {
-          scene.camera.distance = clamp(scene.camera.distance * pinchDist / d, 1.2, 24);
-          scene.camera.shot = '自定义';
-        }
-        pinchDist = d; syncAll(); return;
-      }
-      if (dragObj) {
-        var g = groundPoint(ev);
-        if (g) { dragObj.x = clamp(g[0], -12, 12); dragObj.z = clamp(g[1], -12, 12); syncAll(); }
+    if (!entry) {
+      const root = new THREE.Group();
+      root.userData = { id: p.id, kind: 'person' };
+      const lbl = el('div', 'ds-name-pill', p.name);
+      labelsLayer.appendChild(lbl);
+      const entryObj = { root, model: null, rest: null, materials: [], bodyType: p.bodyType, height: 1.9, labelEl: lbl };
+
+      if (baseGltf) {
+        const model = cloneSkinned(baseGltf);
+        const rest = snapshotRest(model);
+        const mats = [];
+        model.traverse((ch) => {
+          ch.frustumCulled = false;
+          if (ch.isSkinnedMesh || ch.isMesh) {
+            ch.castShadow = true; ch.receiveShadow = true;
+            const orig = Array.isArray(ch.material) ? ch.material : [ch.material];
+            const copied = orig.map((m) => { const c = m.clone(); mats.push(c); return c; });
+            ch.material = Array.isArray(ch.material) ? copied : copied[0];
+          }
+        });
+        root.add(model);
+        entryObj.model = model;
+        entryObj.rest = rest;
+        entryObj.materials = mats;
       } else {
-        scene.camera.azimuth += dx * 0.35;
-        scene.camera.elevation = clamp(scene.camera.elevation + dy * 0.25, -5, 80);
-        draw();
+        /* 仅当 GLB 未加载成功时的平滑胶囊人体兜底（绝非方块像素人） */
+        const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.65 });
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.5, 6, 12), mat); torso.position.y = 1.25; torso.castShadow = true;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 14), mat); head.position.y = 1.72; head.castShadow = true;
+        const l1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.62, 6, 10), mat); l1.position.set(-0.12, 0.45, 0);
+        const l2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.62, 6, 10), mat); l2.position.set(0.12, 0.45, 0);
+        root.add(torso, head, l1, l2);
+        entryObj.materials = [mat];
       }
-    };
-    var endPointer = function (ev) { pointers.delete(ev.pointerId); dragObj = null; };
-    canvas.onpointerup = endPointer; canvas.onpointercancel = endPointer;
-    canvas.onwheel = function (ev) {
-      ev.preventDefault();
-      scene.camera.distance = clamp(scene.camera.distance * (ev.deltaY > 0 ? 1.1 : 0.9), 1.2, 24);
-      scene.camera.shot = '自定义'; syncAll();
-    };
+      threeScene.add(root);
+      personEntries.set(p.id, entryObj);
+      entry = entryObj;
+    }
 
-    /* 导出 */
-    function renderOffscreen(atTime) {
-      var c = document.createElement('canvas'); c.width = 1280; c.height = 720;
-      var backup = clone(scene);
-      if (atTime != null) applyAt(scene, atTime);
-      render(c.getContext('2d'), 1280, 720, scene);
-      scene = backup;
-      return c;
-    }
-    function deliver(imageDataUrl, videoUrl, videoFormat) {
-      var payload = { imageDataUrl: imageDataUrl, videoUrl: videoUrl,
-        videoFormat: videoFormat, cameraPrompt: cameraPrompt(scene), scene: clone(scene) };
-      if (opts.onExport) opts.onExport(payload);
-      exNote.textContent = '已导出并回填：构图图 PNG' +
-        (videoUrl ? ' + 参考视频 ' + videoFormat.toUpperCase() : '（未录视频）') + '。';
-    }
-    pngBtn.onclick = function () {
-      var url = renderOffscreen(time).toDataURL('image/png');
-      deliver(url, null, null);
-    };
-    vidBtn.onclick = function () {
-      if (exporting) return;
-      if (typeof MediaRecorder === 'undefined') {
-        exNote.textContent = '此浏览器不支持 MediaRecorder，无法录制参考视频；构图图仍可导出。';
-        return;
-      }
-      var mimes = ['video/mp4;codecs=avc1.640028', 'video/mp4',
-                   'video/webm;codecs=vp9', 'video/webm'];
-      var mime = mimes.filter(function (m) {
-        try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } })[0];
-      if (!mime) { exNote.textContent = '此浏览器无可用视频编码，无法录制参考视频。'; return; }
-      var format = mime.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
-      var imageDataUrl = renderOffscreen(0).toDataURL('image/png');
-      var c = document.createElement('canvas'); c.width = 1280; c.height = 720;
-      var ctx = c.getContext('2d');
-      var stream = c.captureStream(30);
-      var rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6000000 });
-      var chunks = [];
-      rec.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };
-      exporting = true; cancelExport = false;
-      vidBtn.disabled = true; pngBtn.disabled = true;
-      cancelBtn.style.display = ''; prog.style.display = 'block';
-      exNote.textContent = '正在录制参考视频（' + format.toUpperCase() + '，1280×720，30fps）…';
-      var backup = clone(scene), start = performance.now();
-      rec.onstop = function () {
-        scene = backup; exporting = false;
-        vidBtn.disabled = false; pngBtn.disabled = false;
-        cancelBtn.style.display = 'none'; prog.style.display = 'none';
-        prog.firstChild.style.width = '0';
-        if (cancelExport) { exNote.textContent = '已取消导出。'; syncAll(); return; }
-        var blob = new Blob(chunks, { type: mime.split(';')[0] });
-        deliver(imageDataUrl, URL.createObjectURL(blob), format);
-        syncAll();
-      };
-      rec.start(200);
-      (function frame() {
-        if (cancelExport) { rec.stop(); return; }
-        var t = (performance.now() - start) / 1000;
-        if (t >= scene.duration) {
-          applyAt(scene, scene.duration); render(ctx, 1280, 720, scene);
-          setTimeout(function () { rec.stop(); }, 120); return;
+    const bt = bodyTypeOf(p.bodyType);
+    entry.root.visible = p.visible !== false;
+    entry.root.position.set(p.x, 0, p.z);
+    entry.root.rotation.y = rad(p.rot || 0);
+    const sc = (p.scale || 1) * bt.scale;
+    entry.root.scale.set(sc, sc, sc);
+    entry.labelEl.textContent = p.name;
+    entry.labelEl.classList.toggle('on', p.id === selectedId);
+
+    const nextCol = new THREE.Color(p.color || CHAR_COLORS[0]);
+    entry.materials.forEach((m) => {
+      if (m.name === CHEST_LOGO_MAT) return;
+      if (m.color) { m.color.copy(nextCol); m.roughness = 0.68; m.metalness = 0.04; }
+    });
+    if (entry.model && entry.rest) {
+      const isAnim = (p.pose === '走' || p.pose === '跑' || p.pose === '招手') && playing;
+      const poseKey = `${p.bodyType}|${p.pose}|${isAnim ? Math.floor(playTime * 30) : 's'}`;
+      if (entry.poseKey !== poseKey) {
+        entry.poseKey = poseKey;
+        applyRigPose(entry.model, entry.rest, p.bodyType, controlsForPose(p.pose, playTime, playing));
+        if (!isAnim || entry.height === 1.9) {
+          entry.height = alignGround(entry.root);
         }
-        applyAt(scene, Math.round(t * 30) / 30);
-        render(ctx, 1280, 720, scene);
-        prog.firstChild.style.width = (t / scene.duration * 100) + '%';
-        requestAnimationFrame(frame);
-      })();
-    };
-    cancelBtn.onclick = function () { cancelExport = true; };
-
-    function close() {
-      setPlaying(false);
-      if (opts.onSave) opts.onSave(clone(scene));
-      root.remove();
-      window.removeEventListener('resize', draw);
+      }
+      entry.root.position.x = p.x;
+      entry.root.position.z = p.z;
     }
-    closeBtn.onclick = close;
-    window.addEventListener('resize', draw);
-    syncAll();
-    return { close: close };
   }
 
-  window.DirectorStage = { open: open, focalToFov: focalToFov, fovToFocal: fovToFocal };
-})();
+  function syncObjects() {
+    const aliveP = new Set(scene.persons.map((p) => p.id));
+    for (const [id, ent] of personEntries.entries()) {
+      if (!aliveP.has(id)) { threeScene.remove(ent.root); ent.labelEl.remove(); personEntries.delete(id); }
+    }
+    scene.persons.forEach(buildOrSyncPerson);
+
+    const alivePr = new Set(scene.props.map((p) => p.id));
+    for (const [id, grp] of propEntries.entries()) {
+      if (!alivePr.has(id)) { threeScene.remove(grp); propEntries.delete(id); }
+    }
+    scene.props.forEach((p) => {
+      let grp = propEntries.get(p.id);
+      if (!grp) { grp = makePropMesh(p); grp.userData = { id: p.id, kind: 'prop' }; threeScene.add(grp); propEntries.set(p.id, grp); }
+      grp.visible = p.visible !== false;
+      grp.position.set(p.x, 0, p.z);
+      grp.rotation.y = rad(p.rot || 0);
+      const s = p.scale || 1; grp.scale.set(s, s, s);
+    });
+
+    /* 更新导演视角里的路径弧线 & 机位视锥 */
+    if (pathLine) threeScene.remove(pathLine);
+    if (camCone) threeScene.remove(camCone);
+    if (scene.keyframes.length >= 2) {
+      const kfs = scene.keyframes.slice().sort((a, b) => a.time - b.time);
+      const p0 = scene.persons[0];
+      const pts = kfs.map((k) => {
+        const kp = p0 && k.persons[p0.id];
+        return kp ? new THREE.Vector3(kp.x, 0.08, kp.z) : new THREE.Vector3(0, 0.08, 0);
+      });
+      if (pts.some((v, i) => i > 0 && v.distanceTo(pts[0]) > 0.2)) {
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        pathLine = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: 0x06B6D4, dashSize: 0.35, gapSize: 0.22 }));
+        pathLine.computeLineDistances();
+        threeScene.add(pathLine);
+      }
+    }
+  }
+
+  function applyCameraFromState() {
+    const c = scene.camera;
+    const t = c.target || [0, 1.0, 0];
+    const az = rad(c.azimuth);
+    const elv = rad(clamp(c.elevation, -2, 78));
+    const dist = directorView ? c.distance * 1.65 : c.distance;
+    const eyeElv = directorView ? rad(clamp(c.elevation + 18, 16, 70)) : elv;
+    camera.fov = directorView ? 48 : focalToFov(c.focal);
+    camera.updateProjectionMatrix();
+    camera.position.set(
+      t[0] + dist * Math.cos(eyeElv) * Math.sin(az),
+      Math.max(0.4, t[1] + dist * Math.sin(eyeElv)),
+      t[2] + dist * Math.cos(eyeElv) * Math.cos(az)
+    );
+    controls.target.set(t[0], t[1], t[2]);
+    controls.update();
+  }
+
+  function updateLabels() {
+    const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
+    const tmp = new THREE.Vector3();
+    for (const ent of personEntries.values()) {
+      if (!scene.showLabels || !ent.root.visible || exporting) {
+        ent.labelEl.style.display = 'none';
+        continue;
+      }
+      tmp.set(ent.root.position.x, Math.max(1.2, ent.height + 0.16), ent.root.position.z);
+      tmp.project(camera);
+      if (tmp.z > 1 || tmp.z < -1) { ent.labelEl.style.display = 'none'; continue; }
+      ent.labelEl.style.display = 'block';
+      ent.labelEl.style.left = ((tmp.x * 0.5 + 0.5) * w) + 'px';
+      ent.labelEl.style.top = ((-tmp.y * 0.5 + 0.5) * h) + 'px';
+    }
+  }
+
+  function resize() {
+    const w = Math.max(120, stage.clientWidth);
+    const h = Math.max(120, stage.clientHeight);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+
+  function renderFrame() {
+    renderer.render(threeScene, camera);
+    updateLabels();
+    floatBot.className = 'ds-float-bot' + (playing ? ' playing' : '');
+    floatBot.textContent = playing
+      ? `▶ 实时播放 ${playTime.toFixed(1)}s / ${scene.duration}s · ${Math.round(scene.camera.focal)}mm`
+      : `16:9 · ${Math.round(scene.camera.focal)}mm · ${scene.camera.shot || '全景'} · 拖空白环绕 / 拖人偶摆位`;
+  }
+
+  /* ---------- UI 同步 ---------- */
+  function selPerson() { return scene.persons.find((p) => p.id === selectedId) || scene.persons[0] || null; }
+  function selProp() { return scene.props.find((p) => p.id === selectedId) || null; }
+
+  function syncTimeline() {
+    const dur = scene.duration;
+    const kfs = scene.keyframes.slice().sort((a, b) => a.time - b.time);
+    camLane.querySelectorAll('.ds-kf').forEach((e) => e.remove());
+    perLane.querySelectorAll('.ds-kf').forEach((e) => e.remove());
+    ruler.innerHTML = '';
+    for (let i = 0; i <= 5; i++) ruler.appendChild(el('span', '', (dur * i / 5).toFixed(1) + 's'));
+    kfs.forEach((k) => {
+      const pct = clamp((k.time / dur) * 100, 0, 100) + '%';
+      const mc = el('div', 'ds-kf'); mc.style.left = pct; mc.title = `${k.time.toFixed(1)}s`;
+      mc.onpointerdown = (ev) => { ev.stopPropagation(); playTime = k.time; applyAt(scene, playTime); syncAll(); };
+      camLane.appendChild(mc);
+      const mp = el('div', 'ds-kf person'); mp.style.left = pct;
+      mp.onpointerdown = (ev) => { ev.stopPropagation(); playTime = k.time; applyAt(scene, playTime); syncAll(); };
+      perLane.appendChild(mp);
+    });
+    const ratio = clamp((playTime / dur) * 100, 0, 100) + '%';
+    camHead.style.left = ratio; perHead.style.left = ratio;
+    timeLbl.textContent = `${playTime < 10 ? '0' : ''}${playTime.toFixed(1)} / ${dur < 10 ? '0' : ''}${dur.toFixed(1)}s`;
+    kfCountLbl.textContent = `◆ ${kfs.length} 帧`;
+    Array.from(durQuick.children).forEach((b) => b.classList.toggle('on', Number(b.textContent.replace('s', '')) === dur));
+  }
+
+  function makeSlider(label, valText, min, max, step, val, onInput, note) {
+    const box = el('div', 'ds-slider-box');
+    const top = el('div', 'ds-slider-top', `<span>${label}</span><span>${valText}</span>`);
+    const inp = el('input'); inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step; inp.value = val;
+    inp.oninput = () => {
+      top.lastChild.textContent = onInput(parseFloat(inp.value));
+      promptBox.innerHTML = '<strong>自动同步运镜提示词</strong>' + buildCameraPrompt(scene);
+    };
+    box.append(top, inp);
+    if (note) box.appendChild(el('div', 'ds-slider-note', note));
+    return box;
+  }
+
+  function renderInspector() {
+    Object.keys(tabBtns).forEach((k) => tabBtns[k].classList.toggle('on', k === activeTab));
+    inspBody.innerHTML = '';
+
+    if (activeTab === 'camera') {
+      inspBody.appendChild(el('div', 'ds-sec-lbl', '景别预设'));
+      const sr = el('div', 'ds-pills');
+      Object.keys(SHOTS).forEach((sh) => {
+        const b = el('button', 'ds-pill' + (scene.camera.shot === sh ? ' on' : ''), sh);
+        b.onclick = () => { scene.camera.shot = sh; scene.camera.distance = SHOTS[sh]; applyCameraFromState(); syncInspectorAndPrompt(); };
+        sr.appendChild(b);
+      });
+      inspBody.appendChild(sr);
+      inspBody.appendChild(makeSlider('焦段 ↔ 视角 FOV', `${Math.round(scene.camera.focal)}mm · ${focalToFov(scene.camera.focal).toFixed(0)}°`, 14, 135, 1, scene.camera.focal, (v) => { scene.camera.focal = v; applyCameraFromState(); return `${Math.round(v)}mm · ${focalToFov(v).toFixed(0)}°`; }, '单滑杆实时联动（24mm 画幅高公式）'));
+      inspBody.appendChild(makeSlider('机位距离', `${scene.camera.distance.toFixed(1)} m`, 1.4, 24, 0.1, scene.camera.distance, (v) => { scene.camera.distance = v; scene.camera.shot = '自定义'; applyCameraFromState(); return `${v.toFixed(1)} m`; }));
+
+      const cp = selPerson();
+      if (cp) {
+        inspBody.appendChild(el('div', 'ds-sec-lbl', '素体（8 档真实 UE 骨骼缩放）'));
+        const br = el('div', 'ds-pills');
+        BODY_TYPES.forEach((bt) => {
+          const b = el('button', 'ds-pill' + (cp.bodyType === bt.id ? ' on' : ''), bt.label.replace('素体', ''));
+          b.onclick = () => { cp.bodyType = bt.id; syncObjects(); renderInspector(); };
+          br.appendChild(b);
+        });
+        inspBody.appendChild(br);
+      }
+
+      inspBody.appendChild(el('div', 'ds-sec-lbl', `场景对象（${scene.persons.length + scene.props.length}）`));
+      const listWrap = el('div'); listWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;max-height:175px;overflow-y:auto';
+      scene.persons.slice(0, 12).concat(scene.props).forEach((o) => {
+        const isP = !!o.bodyType;
+        const item = el('div', 'ds-obj-item' + (o.id === selectedId ? ' on' : ''));
+        item.innerHTML = `<div><strong>${o.name || o.type}</strong><span>${isP ? bodyTypeOf(o.bodyType).label + ' · ' + o.pose : o.x.toFixed(1) + ', ' + o.z.toFixed(1)}</span></div>`;
+        item.onclick = () => { selectedId = o.id; syncObjects(); renderInspector(); };
+        listWrap.appendChild(item);
+      });
+      if (scene.persons.length > 12) listWrap.appendChild(el('div', 'ds-slider-note', `…另有 ${scene.persons.length - 12} 名群演`));
+      inspBody.appendChild(listWrap);
+    } else if (activeTab === 'person') {
+      const topRow = el('div', 'ds-pills');
+      const addP = el('button', 'ds-btn soft', '+ 添加角色');
+      addP.onclick = () => {
+        const n = scene.persons.length + 1;
+        const p = { id: uid('p'), name: '角色' + n, bodyType: 'mannequin', x: (n % 5 - 2) * 1.1, z: Math.floor(n / 5) * 1.1, rot: 0, scale: 1, pose: '站', color: CHAR_COLORS[(n - 1) % CHAR_COLORS.length], visible: true };
+        scene.persons.push(p); selectedId = p.id; syncAll();
+      };
+      const addCrowd = el('button', 'ds-btn teal', '+ 添加阵列 (3×3)');
+      addCrowd.onclick = () => spawnCrowd(3, 3, 1.35);
+      const addBigCrowd = el('button', 'ds-btn', '5×5 群演');
+      addBigCrowd.onclick = () => spawnCrowd(5, 5, 1.3);
+      const delP = el('button', 'ds-btn', '删除选中');
+      delP.onclick = () => {
+        scene.persons = scene.persons.filter((p) => p.id !== selectedId);
+        selectedId = scene.persons[0]?.id || null; syncAll();
+      };
+      topRow.append(addP, addCrowd, addBigCrowd, delP);
+      inspBody.appendChild(topRow);
+
+      const p = selPerson();
+      if (p) {
+        inspBody.appendChild(el('div', 'ds-sec-lbl', '8 档 UE 素体'));
+        const br = el('div', 'ds-pills');
+        BODY_TYPES.forEach((bt) => {
+          const b = el('button', 'ds-pill' + (p.bodyType === bt.id ? ' on' : ''), bt.label);
+          b.onclick = () => { p.bodyType = bt.id; syncObjects(); renderInspector(); };
+          br.appendChild(b);
+        });
+        inspBody.appendChild(br);
+
+        inspBody.appendChild(el('div', 'ds-sec-lbl', '姿势（含行走/奔跑实时循环与武打）'));
+        const pr = el('div', 'ds-pills');
+        POSE_ORDER.forEach((pose) => {
+          const b = el('button', 'ds-pill' + (p.pose === pose ? ' on' : ''), pose);
+          b.onclick = () => { p.pose = pose; syncObjects(); renderInspector(); };
+          pr.appendChild(b);
+        });
+        inspBody.appendChild(pr);
+
+        inspBody.appendChild(el('div', 'ds-sec-lbl', '配色'));
+        const cr = el('div', 'ds-pills');
+        CHAR_COLORS.forEach((c) => {
+          const sw = el('button', 'ds-swatch' + (p.color === c ? ' on' : ''));
+          sw.style.background = c;
+          sw.onclick = () => { p.color = c; syncObjects(); renderInspector(); };
+          cr.appendChild(sw);
+        });
+        inspBody.appendChild(cr);
+        inspBody.appendChild(makeSlider('水平 X', p.x.toFixed(1) + ' m', -12, 12, 0.1, p.x, (v) => { p.x = v; syncObjects(); return v.toFixed(1) + ' m'; }));
+        inspBody.appendChild(makeSlider('纵深 Z', p.z.toFixed(1) + ' m', -12, 12, 0.1, p.z, (v) => { p.z = v; syncObjects(); return v.toFixed(1) + ' m'; }));
+        inspBody.appendChild(makeSlider('朝向角度', Math.round(p.rot) + '°', -180, 180, 1, p.rot, (v) => { p.rot = v; syncObjects(); return Math.round(v) + '°'; }));
+      }
+    } else if (activeTab === 'prop') {
+      inspBody.appendChild(el('div', 'ds-sec-lbl', '添加道具 / 模型库'));
+      const pr = el('div', 'ds-pills');
+      PROP_TYPES.forEach((t) => {
+        const b = el('button', 'ds-pill', '+ ' + t);
+        b.onclick = () => {
+          const item = { id: uid('pr'), type: t, x: (Math.random() - 0.5) * 4, z: (Math.random() - 0.5) * 3, rot: 0, scale: 1, visible: true };
+          scene.props.push(item); selectedId = item.id; syncAll();
+        };
+        pr.appendChild(b);
+      });
+      const impBtn = el('button', 'ds-btn teal', '本地导入 .glb 模型');
+      impBtn.onclick = () => glbInput.click();
+      inspBody.append(pr, impBtn);
+      const sp = selProp();
+      if (sp) {
+        const del = el('button', 'ds-btn', `删除道具：${sp.type}`);
+        del.onclick = () => { scene.props = scene.props.filter((x) => x.id !== sp.id); selectedId = scene.persons[0]?.id || null; syncAll(); };
+        inspBody.appendChild(del);
+        inspBody.appendChild(makeSlider('大小', sp.scale.toFixed(2) + '×', 0.4, 2.6, 0.05, sp.scale, (v) => { sp.scale = v; syncObjects(); return v.toFixed(2) + '×'; }));
+      }
+    } else if (activeTab === 'scene') {
+      inspBody.appendChild(el('div', 'ds-sec-lbl', '预置场景（推荐「森林」行走参考）'));
+      const scRow = el('div', 'ds-pills');
+      Object.keys(SCENES).forEach((k) => {
+        const b = el('button', 'ds-pill' + (scene.type === k ? ' on' : ''), SCENES[k].name);
+        b.onclick = () => {
+          scene = defaultScene(k);
+          selectedId = scene.persons[0]?.id || null;
+          playTime = 0;
+          root.querySelector('#dsScName').textContent = SCENES[k].name;
+          rebuildEnvironment();
+          applyCameraFromState();
+          syncAll();
+        };
+        scRow.appendChild(b);
+      });
+      inspBody.appendChild(scRow);
+      inspBody.appendChild(makeSlider('总时长（0–60 秒）', `${scene.duration.toFixed(1)} s`, 1, 60, 0.5, scene.duration, (v) => {
+        scene.duration = v;
+        scene.keyframes = scene.keyframes.filter((k) => k.time <= v);
+        playTime = Math.min(playTime, v);
+        syncTimeline();
+        return `${v.toFixed(1)} s`;
+      }, '最长支持 60 秒；行走长镜建议 10–20s，武打快切 2–4s'));
+    }
+
+    promptBox.innerHTML = '<strong>自动同步运镜提示词</strong>' + buildCameraPrompt(scene);
+  }
+
+  function syncInspectorAndPrompt() {
+    renderInspector();
+  }
+
+  function syncAll() {
+    renderInspector();
+    syncTimeline();
+    syncObjects();
+    renderFrame();
+  }
+
+  function spawnCrowd(rows, cols, spacing) {
+    const startIdx = scene.persons.length;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = startIdx + r * cols + c;
+        const x = (c - (cols - 1) / 2) * spacing;
+        const z = (r - (rows - 1) / 2) * spacing - 1.2;
+        scene.persons.push({
+          id: uid('p'),
+          name: '角色' + (idx + 1),
+          bodyType: 'mannequin',
+          x: Number(x.toFixed(2)),
+          z: Number(z.toFixed(2)),
+          rot: 0, scale: 1, pose: '站',
+          color: CHAR_COLORS[idx % CHAR_COLORS.length],
+          visible: true,
+        });
+      }
+    }
+    statusText.textContent = `已添加 ${rows}×${cols} 群演阵列（当前共 ${scene.persons.length} 名 UE 素体）`;
+    syncAll();
+  }
+
+  /* ---------- 丝滑 60/120fps 主循环（彻底修复卡死在 0.0s 的 Bug！） ---------- */
+  let disposed = false;
+  function animate(ts) {
+    if (disposed) return;
+    rafId = requestAnimationFrame(animate);
+    const dt = lastFrameTs ? Math.min(0.1, (ts - lastFrameTs) / 1000) : 0;
+    lastFrameTs = ts;
+
+    if (playing && !exporting) {
+      playTime += dt;
+      if (playTime >= scene.duration) {
+        if (looping) playTime = playTime % scene.duration;
+        else { playTime = scene.duration; setPlaying(false); }
+      }
+      applyAt(scene, playTime);
+      applyCameraFromState();
+      syncObjects();
+      syncTimeline();
+    } else {
+      controls.update();
+    }
+    renderFrame();
+  }
+
+  function setPlaying(v) {
+    playing = v;
+    playBtn.textContent = v ? '⏸' : '▶';
+    playBtn.classList.toggle('playing', v);
+    if (!v) syncObjects();
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  playBtn.onclick = () => {
+    if (!playing && playTime >= scene.duration - 0.01) playTime = 0;
+    setPlaying(!playing);
+  };
+  loopBtn.onclick = () => { looping = !looping; loopBtn.classList.toggle('soft', looping); };
+  dirViewBtn.onclick = () => { directorView = true; dirViewBtn.classList.add('on'); camViewBtn.classList.remove('on'); mobViewBtn.textContent = '导演视角'; applyCameraFromState(); };
+  camViewBtn.onclick = () => { directorView = false; camViewBtn.classList.add('on'); dirViewBtn.classList.remove('on'); mobViewBtn.textContent = '机位视角'; applyCameraFromState(); };
+  mobViewBtn.onclick = () => { directorView = !directorView; mobViewBtn.textContent = directorView ? '导演视角' : '机位视角'; dirViewBtn.classList.toggle('on', directorView); camViewBtn.classList.toggle('on', !directorView); applyCameraFromState(); };
+  ftPerson.onclick = () => { activeTab = 'person'; renderInspector(); };
+  ftCrowd.onclick = () => spawnCrowd(3, 3, 1.35);
+  ftGlb.onclick = () => glbInput.click();
+  ftGrid.onclick = () => { showGrid = !showGrid; thirds.style.display = showGrid ? 'block' : 'none'; ftGrid.classList.toggle('on', showGrid); };
+  ftLbl.onclick = () => { scene.showLabels = !scene.showLabels; ftLbl.classList.toggle('on', scene.showLabels); updateLabels(); };
+  themeBtn.onclick = () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    themeBtn.textContent = next === 'dark' ? '☀' : '☾';
+    if (opts.onThemeToggle) opts.onThemeToggle(next);
+    rebuildEnvironment();
+  };
+  kfAddBtn.onclick = () => {
+    scene.keyframes = scene.keyframes.filter((k) => Math.abs(k.time - playTime) > 0.08);
+    scene.keyframes.push(captureKeyframe(scene, playTime));
+    scene.keyframes.sort((a, b) => a.time - b.time);
+    statusText.textContent = `已在 ${playTime.toFixed(1)}s 记录关键帧（共 ${scene.keyframes.length} 帧）`;
+    syncAll();
+  };
+  kfDelBtn.onclick = () => {
+    if (!scene.keyframes.length) return;
+    const near = scene.keyframes.slice().sort((a, b) => Math.abs(a.time - playTime) - Math.abs(b.time - playTime))[0];
+    scene.keyframes = scene.keyframes.filter((k) => k.id !== near.id);
+    syncAll();
+  };
+
+  /* 拖时间轴 */
+  let scrubbing = false;
+  function scrub(ev) {
+    const r = camLane.getBoundingClientRect();
+    playTime = clamp((ev.clientX - r.left) / Math.max(1, r.width), 0, 1) * scene.duration;
+    applyAt(scene, playTime); applyCameraFromState(); syncObjects(); syncTimeline();
+  }
+  tracks.onpointerdown = (ev) => { scrubbing = true; tracks.setPointerCapture(ev.pointerId); scrub(ev); };
+  tracks.onpointermove = (ev) => { if (scrubbing) scrub(ev); };
+  tracks.onpointerup = () => { scrubbing = false; };
+
+  /* 点选人物 + 在地面上直接拖拽摆位 */
+  const raycaster = new THREE.Raycaster();
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const mouse = new THREE.Vector2();
+  let draggingObj = null;
+
+  function setMouse(ev) {
+    const r = renderer.domElement.getBoundingClientRect();
+    mouse.x = ((ev.clientX - r.left) / r.width) * 2 - 1;
+    mouse.y = -((ev.clientY - r.top) / r.height) * 2 + 1;
+  }
+  renderer.domElement.addEventListener('pointerdown', (ev) => {
+    setMouse(ev);
+    raycaster.setFromCamera(mouse, camera);
+    const targets = [...Array.from(personEntries.values()).map((e) => e.root), ...Array.from(propEntries.values())];
+    const hits = raycaster.intersectObjects(targets, true);
+    if (hits.length) {
+      let obj = hits[0].object;
+      while (obj && !obj.userData?.id) obj = obj.parent;
+      if (obj && obj.userData?.id) {
+        selectedId = obj.userData.id;
+        draggingObj = scene.persons.find((p) => p.id === selectedId) || scene.props.find((p) => p.id === selectedId) || null;
+        controls.enabled = false;
+        syncObjects(); renderInspector();
+      }
+    }
+  });
+  window.addEventListener('pointermove', (ev) => {
+    if (!draggingObj) return;
+    setMouse(ev);
+    raycaster.setFromCamera(mouse, camera);
+    const hitPt = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(groundPlane, hitPt)) {
+      draggingObj.x = clamp(hitPt.x, -16, 16);
+      draggingObj.z = clamp(hitPt.z, -16, 16);
+      syncObjects();
+    }
+  });
+  window.addEventListener('pointerup', () => {
+    if (draggingObj) { draggingObj = null; controls.enabled = true; }
+  });
+
+  /* 本地导入任意 GLB 模型并归一化贴地 */
+  glbInput.onchange = () => {
+    const file = glbInput.files && glbInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      new GLTFLoader().parse(reader.result, '', (gltf) => {
+        const obj = gltf.scene;
+        const b = new THREE.Box3().setFromObject(obj);
+        const sz = new THREE.Vector3(); b.getSize(sz);
+        if (sz.y > 1e-4) obj.scale.multiplyScalar(1.8 / sz.y);
+        const b2 = new THREE.Box3().setFromObject(obj);
+        obj.position.x -= (b2.min.x + b2.max.x) / 2;
+        obj.position.z -= (b2.min.z + b2.max.z) / 2;
+        obj.position.y -= b2.min.y;
+        obj.position.x += (Math.random() - 0.5) * 3;
+        threeScene.add(obj);
+        customModels.push(obj);
+        statusText.textContent = `已导入本地模型：${file.name}`;
+      }, () => { statusText.textContent = `模型解析失败：${file.name}`; });
+    };
+    reader.readAsArrayBuffer(file);
+    glbInput.value = '';
+  };
+
+  /* ---------- 真实导出（触发浏览器下载 + 回填节点 + 沉淀素材库） ---------- */
+  function captureCleanPng() {
+    const prevW = renderer.domElement.width, prevH = renderer.domElement.height;
+    const prevAsp = camera.aspect;
+    exporting = true;
+    safeFrame.style.display = 'none'; thirds.style.display = 'none';
+    renderer.setSize(1280, 720, false);
+    camera.aspect = 16 / 9; camera.updateProjectionMatrix();
+    renderer.render(threeScene, camera);
+    const dataUrl = renderer.domElement.toDataURL('image/png');
+    renderer.setSize(prevW, prevH, false);
+    camera.aspect = prevAsp; camera.updateProjectionMatrix();
+    safeFrame.style.display = 'block'; thirds.style.display = showGrid ? 'block' : 'none';
+    exporting = false;
+    return dataUrl;
+  }
+
+  function doExportPng() {
+    const url = captureCleanPng();
+    const fname = `director-${scene.type}-${Math.round(playTime)}s.png`;
+    triggerDownload(url, fname);
+    if (opts.onExport) opts.onExport({ imageDataUrl: url, videoUrl: null, videoFormat: null, cameraPrompt: buildCameraPrompt(scene), scene: cloneData(scene) });
+    statusText.textContent = `✓ 已下载并回填构图图：${fname}`;
+  }
+
+  function doExportVid() {
+    if (exporting) return;
+    if (typeof MediaRecorder === 'undefined') {
+      statusText.textContent = '当前浏览器不支持视频录制，请改用「导出构图图」';
+      return;
+    }
+    const mimes = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+    const mime = mimes.find((m) => { try { return MediaRecorder.isTypeSupported(m); } catch { return false; } });
+    if (!mime) { statusText.textContent = '当前浏览器无可用视频编码器'; return; }
+    const fmt = mime.includes('mp4') ? 'mp4' : 'webm';
+
+    const coverUrl = captureCleanPng();
+    setPlaying(false);
+    exporting = true; cancelExport = false;
+    const prevTime = playTime;
+    const prevW = renderer.domElement.width, prevH = renderer.domElement.height;
+    const prevAsp = camera.aspect;
+    safeFrame.style.display = 'none'; thirds.style.display = 'none';
+    [pngBtnTop, vidBtnTop, mobPng, mobVid].forEach((b) => { b.disabled = true; });
+    cancelBtn.style.display = '';
+    prog.style.display = 'block';
+    renderer.setSize(1280, 720, false);
+    camera.aspect = 16 / 9; camera.updateProjectionMatrix();
+
+    const rec = new MediaRecorder(renderer.domElement.captureStream(30), { mimeType: mime, videoBitsPerSecond: 5000000 });
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    const startTs = performance.now();
+
+    rec.onstop = () => {
+      exporting = false; playTime = prevTime;
+      applyAt(scene, playTime); applyCameraFromState(); syncObjects();
+      renderer.setSize(prevW, prevH, false);
+      camera.aspect = prevAsp; camera.updateProjectionMatrix();
+      safeFrame.style.display = 'block'; thirds.style.display = showGrid ? 'block' : 'none';
+      [pngBtnTop, vidBtnTop, mobPng, mobVid].forEach((b) => { b.disabled = false; });
+      cancelBtn.style.display = 'none'; prog.style.display = 'none'; prog.firstChild.style.width = '0';
+      if (cancelExport) { statusText.textContent = '已取消录制'; return; }
+      const blob = new Blob(chunks, { type: mime.split(';')[0] });
+      const videoUrl = URL.createObjectURL(blob);
+      const fname = `director-${scene.type}-${scene.duration}s.${fmt}`;
+      triggerDownload(videoUrl, fname);
+      if (opts.onExport) opts.onExport({ imageDataUrl: coverUrl, videoUrl, videoFormat: fmt, cameraPrompt: buildCameraPrompt(scene), scene: cloneData(scene) });
+      statusText.textContent = `✓ 已下载并回填参考视频：${fname}`;
+    };
+
+    rec.start(200);
+    statusText.textContent = `正在录制 ${fmt.toUpperCase()}（1280×720 · 30fps · ${scene.duration}s）…`;
+    (function step() {
+      if (cancelExport || disposed) { rec.stop(); return; }
+      const elapsed = (performance.now() - startTs) / 1000;
+      playTime = Math.min(elapsed, scene.duration);
+      applyAt(scene, playTime);
+      applyCameraFromState();
+      playing = true; syncObjects(); playing = false;
+      renderer.render(threeScene, camera);
+      prog.firstChild.style.width = Math.min(100, (elapsed / scene.duration) * 100) + '%';
+      if (elapsed >= scene.duration) { setTimeout(() => rec.stop(), 100); return; }
+      requestAnimationFrame(step);
+    })();
+  }
+
+  cancelBtn.onclick = () => { cancelExport = true; };
+  pngBtnTop.onclick = mobPng.onclick = doExportPng;
+  vidBtnTop.onclick = mobVid.onclick = doExportVid;
+
+  function close() {
+    disposed = true;
+    cancelAnimationFrame(rafId);
+    setPlaying(false);
+    if (opts.onSave) opts.onSave(cloneData(scene));
+    renderer.dispose();
+    controls.dispose();
+    root.remove();
+    window.removeEventListener('resize', resize);
+  }
+  backBtn.onclick = saveBtnTop.onclick = mobSave.onclick = close;
+  window.addEventListener('resize', resize);
+
+  /* ---------- 启动 ---------- */
+  rebuildEnvironment();
+  resize();
+  applyCameraFromState();
+  syncAll();
+  lastFrameTs = performance.now();
+  rafId = requestAnimationFrame(animate);
+
+  loadBaseMannequin().then((gltf) => {
+    baseGltf = gltf;
+    loadingEl.style.display = 'none';
+    if (gltf) {
+      for (const ent of personEntries.values()) { threeScene.remove(ent.root); ent.labelEl.remove(); }
+      personEntries.clear();
+      syncObjects();
+      statusText.textContent = '✓ 已加载真实 UE 人偶 GLB（8档素体 / 实时行走 / 阵列 / 0–60s）';
+    } else {
+      statusText.textContent = '未检测到 GLB，已切换平滑胶囊素体兜底';
+    }
+  });
+
+  return { close };
+}
+
+window.DirectorStage = { open, focalToFov, fovToFocal, BODY_TYPES };

@@ -3,124 +3,293 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>Muse 无限画布</title>
+<title>Muse 空间画布 · 项目 / 分集 / 3D 导演台</title>
 <link rel="stylesheet" href="styles.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/build/three.module.min.js",
+    "three/addons/": "./vendor/three/addons/"
+  }
+}
+</script>
 </head>
 <body>
 
-<header class="topbar">
-  <div class="brand">
-    <span class="brand-logo" data-icon="canvas"></span>
-    <span class="brand-name">Muse 无限画布</span>
-  </div>
-
-  <div class="board-bar">
-    <select id="boardSelect" class="board-select" aria-label="切换画板"></select>
-    <button id="boardNewBtn" class="icon-btn" title="新建画板" aria-label="新建画板"><span data-icon="plus"></span></button>
-    <button id="boardRenameBtn" class="icon-btn hide-mobile" title="重命名画板" aria-label="重命名画板"><span data-icon="edit"></span></button>
-    <button id="boardDeleteBtn" class="icon-btn hide-mobile" title="删除画板" aria-label="删除画板"><span data-icon="trash"></span></button>
-    <span id="saveState" class="save-state hide-mobile">已保存</span>
-  </div>
-
-  <div class="top-actions">
-    <button id="undoBtn" class="icon-btn hide-mobile" title="撤销（Ctrl+Z）" aria-label="撤销"><span data-icon="undo"></span></button>
-    <button id="redoBtn" class="icon-btn hide-mobile" title="重做（Ctrl+Y）" aria-label="重做"><span data-icon="redo"></span></button>
-    <div class="zoom-box hide-mobile">
-      <button id="zoomOutBtn" class="icon-btn" title="缩小" aria-label="缩小"><span data-icon="minus"></span></button>
-      <button id="zoomLabel" class="zoom-label" title="缩放至 100%">100%</button>
-      <button id="zoomInBtn" class="icon-btn" title="放大" aria-label="放大"><span data-icon="plus"></span></button>
+<!-- ==================== 项目空间首页 (W01 / M01) ==================== -->
+<section id="homeView" class="home-view" aria-label="项目空间首页">
+  <header class="home-topbar">
+    <div class="brand">
+      <span class="brand-logo" data-icon="infinity"></span>
+      <span class="brand-name">Muse 空间画布</span>
+      <span class="brand-pill">轻量版 · 双轨导演</span>
     </div>
-    <span id="zoomLabelMobile" class="zoom-label-mobile">100%</span>
-    <button id="fitBtn" class="icon-btn hide-mobile" title="适应全部节点" aria-label="适应全部节点"><span data-icon="fit"></span></button>
-    <button id="assistantTopBtn" class="icon-btn" title="画布助手" aria-label="画布助手"><span data-icon="sparkles"></span></button>
-    <button id="themeBtn" class="icon-btn" title="切换深色 / 浅色" aria-label="切换主题"><span data-icon="moon"></span></button>
-  </div>
-</header>
-
-<main class="layout">
-  <!-- 左侧面板：节点 / 素材沉淀 / 提示词库 / 任务队列 -->
-  <aside id="leftPanel" class="left-panel" aria-label="功能面板">
-    <div class="panel-head">
-      <nav class="panel-tabs" role="tablist">
-        <button class="panel-tab active" data-tab="nodes" role="tab"><span data-icon="plus"></span><span>节点</span></button>
-        <button class="panel-tab" data-tab="assets" role="tab"><span data-icon="assets"></span><span>素材</span></button>
-        <button class="panel-tab" data-tab="prompts" role="tab"><span data-icon="book"></span><span>提示词</span></button>
-        <button class="panel-tab" data-tab="tasks" role="tab"><span data-icon="tasks"></span><span>任务</span></button>
-      </nav>
-      <button id="panelCloseBtn" class="icon-btn panel-close" aria-label="关闭面板"><span data-icon="x"></span></button>
+    <div class="home-actions">
+      <button id="homeSkillsBtn" class="btn-chip" title="导演技能与避坑经验"><span data-icon="book"></span><span>导演技能 / 经验</span></button>
+      <button id="homeThemeBtn" class="icon-btn" title="切换深色 / 浅色" aria-label="切换主题"><span data-icon="moon"></span></button>
+      <button id="homeNewProjectBtn" class="btn btn-brand"><span data-icon="plus"></span><span>新建项目</span></button>
     </div>
-    <div id="panelContent" class="panel-content"></div>
-  </aside>
+  </header>
 
-  <!-- 画布区 -->
-  <section id="canvasWrap" class="canvas-wrap">
-    <div id="canvasViewport" class="canvas-viewport">
-      <div id="world" class="world">
-        <svg id="edgesSvg" class="edges-svg" aria-hidden="true"></svg>
-        <div id="nodesLayer" class="nodes-layer"></div>
+  <div class="home-body">
+    <div class="home-hero">
+      <div class="home-hero-copy">
+        <h1>项目 → 跨集共用素材库 → 分集画布</h1>
+        <p>把角色三视图、场景参考与上集尾帧沉淀在项目里；每集独立铺 2D 空间画布，随时进 3D 导演台用 4 档中性素体定走位和运镜。双轨支持：<strong>故事 / 武打短片</strong> &amp; <strong>艺术风景 / 意境</strong>。</p>
       </div>
-      <div id="emptyHint" class="empty-hint" hidden>
-        <span data-icon="canvas"></span>
-        <p>画板是空的</p>
-        <p class="empty-sub">从左侧「节点」添加，或打开「助手」生成一条流水线<br>拖动空白处平移 · 滚轮缩放 · 拖端口连线</p>
+      <div class="home-hero-stats" id="homeStats"></div>
+    </div>
+
+    <div class="home-section-head">
+      <h2>我的项目空间</h2>
+      <span class="muted-sm">数据自动保存在本地浏览器 · 零外部依赖 · 可直接对接 Muse / Gemini 任务单</span>
+    </div>
+    <div id="projectGrid" class="project-grid"></div>
+  </div>
+</section>
+
+<!-- ==================== 新建项目弹窗 (W02) ==================== -->
+<div id="newProjectModal" class="modal-mask" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="newProjTitle">
+    <div class="modal-head">
+      <h3 id="newProjTitle">新建项目空间</h3>
+      <button id="newProjCloseBtn" class="icon-btn" aria-label="关闭"><span data-icon="x"></span></button>
+    </div>
+    <div class="modal-body">
+      <label class="field-label" for="newProjName">项目名称</label>
+      <input id="newProjName" class="text-input" type="text" placeholder="例如：《西游记》或 暮光海崖短片">
+
+      <label class="field-label">创作轨道（决定助手拆分策略与自检规则）</label>
+      <div class="track-picker" id="newProjTrackPicker">
+        <button type="button" class="track-card active" data-track="story">
+          <div class="track-card-title">轨道 A · 故事 / 武打短片</div>
+          <div class="track-card-desc">锁定风格契约 → 角色三视图 → 起势/接触/落点分镜 → 导演台走位 → 尾帧接首帧</div>
+        </button>
+        <button type="button" class="track-card" data-track="art">
+          <div class="track-card-title">轨道 B · 艺术风景 / 意境</div>
+          <div class="track-card-desc">跳过繁琐三视图，直接走 38 镜头案例库定影调/节奏 → 六段式光影运镜提示词</div>
+        </button>
       </div>
-    </div>
 
-    <div id="minimapWrap" class="minimap-wrap" title="小地图：点击或拖动定位">
-      <canvas id="minimap" width="118" height="80"></canvas>
-    </div>
-
-    <div id="selectionBar" class="selection-bar" hidden></div>
-
-    <div id="editPanel" class="edit-panel" hidden></div>
-
-    <div id="moreMenu" class="more-menu" hidden></div>
-
-    <nav id="dock" class="dock" aria-label="工具坞">
-      <button class="dock-btn" data-dock="nodes"><span data-icon="plus"></span><span class="dock-label">添加</span></button>
-      <button class="dock-btn" data-dock="assets"><span data-icon="assets"></span><span class="dock-label">素材</span></button>
-      <button class="dock-btn" data-dock="prompts"><span data-icon="book"></span><span class="dock-label">提示词</span></button>
-      <button class="dock-btn" data-dock="tasks"><span data-icon="tasks"></span><span class="dock-label">任务</span></button>
-      <button class="dock-btn" data-dock="assistant"><span data-icon="sparkles"></span><span class="dock-label">助手</span></button>
-      <button class="dock-btn" data-dock="arrange"><span data-icon="arrange"></span><span class="dock-label">整理</span></button>
-      <button class="dock-btn" data-dock="fit"><span data-icon="fit"></span><span class="dock-label">适应</span></button>
-      <button class="dock-btn" data-dock="more"><span data-icon="more"></span><span class="dock-label">更多</span></button>
-    </nav>
-
-    <div id="toast" class="toast" hidden></div>
-  </section>
-
-  <!-- 画布助手 -->
-  <aside id="assistantPanel" class="assistant-panel" aria-label="画布助手">
-    <div class="assistant-head">
-      <span class="assistant-title"><span data-icon="sparkles"></span><span>画布助手</span></span>
-      <button id="assistantCloseBtn" class="icon-btn" aria-label="关闭助手"><span data-icon="x"></span></button>
-    </div>
-    <div class="assistant-body">
-      <p class="assistant-note">输入一句创意，本地规则拆成 3–6 个分镜，生成「文本 → 图片 → 视频」流水线并自动连线。<strong>本地拆分，未调用外部 AI。</strong></p>
-      <label class="field-label" for="ideaInput">创意</label>
-      <textarea id="ideaInput" class="text-input" rows="4" placeholder="例如：一只橘猫在雨夜的便利店门口等主人，霓虹灯映在水洼里，最后主人撑伞出现"></textarea>
-      <label class="field-label" for="shotCountSelect">分镜数量</label>
-      <select id="shotCountSelect" class="select-input">
-        <option value="0">自动（按创意长度）</option>
-        <option value="3">3 个分镜</option>
-        <option value="4">4 个分镜</option>
-        <option value="5">5 个分镜</option>
-        <option value="6">6 个分镜</option>
+      <label class="field-label" for="newProjRatio">画幅比例（Phase 0 锁定，避免参考图变形）</label>
+      <select id="newProjRatio" class="select-input">
+        <option value="16:9">16:9 横屏（默认 · 电影 / B站 / 导演台）</option>
+        <option value="9:16">9:16 竖屏（短视频 / 漫剧）</option>
+        <option value="2.39:1">2.39:1 宽银幕电影感</option>
       </select>
-      <div class="assistant-actions">
-        <button id="splitBtn" class="btn btn-ghost"><span data-icon="list"></span><span>本地拆分预览</span></button>
-        <button id="generatePipelineBtn" class="btn btn-primary"><span data-icon="sparkles"></span><span>生成流水线</span></button>
-      </div>
-      <div id="shotPreview" class="shot-preview"></div>
+
+      <label class="field-label" for="newProjStyle">风格契约一句话（可留空，后续让 Muse 补齐）</label>
+      <input id="newProjStyle" class="text-input" type="text" placeholder="例如：东方暗金写实电影质感，暖逆光与云雾体积光，无字幕无水印">
     </div>
-  </aside>
-</main>
+    <div class="modal-foot">
+      <button id="newProjCancelBtn" class="btn btn-ghost">取消</button>
+      <button id="newProjConfirmBtn" class="btn btn-brand">创建并进入第 1 集</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 主工作台（分集画布 / 共享素材库） ==================== -->
+<div id="workspaceView" class="workspace-view" hidden>
+  <!-- 顶部导航条 (W03 / W04 / M02 / M03) -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="sidebarToggleBtn" class="icon-btn" title="展开 / 收起侧边栏" aria-label="侧边栏"><span data-icon="sidebar"></span></button>
+      <button id="brandHomeBtn" class="brand brand-btn" title="返回项目空间首页">
+        <span class="brand-logo" data-icon="infinity"></span>
+        <span class="brand-name hide-mobile">Muse 空间画布</span>
+      </button>
+      <span class="crumb-sep hide-mobile">/</span>
+      <span id="crumbProject" class="crumb-proj hide-mobile"></span>
+      <span class="crumb-sep hide-mobile">/</span>
+      <button id="crumbEpisodeBtn" class="crumb-ep" title="切换分集画布"></button>
+      <span id="saveState" class="save-state hide-mobile">已保存</span>
+    </div>
+
+    <div class="top-actions">
+      <button id="assetsTopBtn" class="btn-chip hide-mobile" title="项目共享素材库"><span data-icon="folder"></span><span>项目素材库</span><span id="assetsTopCount" class="chip-count">0</span></button>
+      <button id="directorTopBtn" class="btn-chip chip-director" title="打开 3D 导演台（4档中性素体）"><span data-icon="cube"></span><span>3D 导演台</span></button>
+      <div class="zoom-box hide-mobile">
+        <button id="zoomOutBtn" class="icon-btn" title="缩小" aria-label="缩小"><span data-icon="minus"></span></button>
+        <button id="zoomLabel" class="zoom-label" title="重置 100%">100%</button>
+        <button id="zoomInBtn" class="icon-btn" title="放大" aria-label="放大"><span data-icon="plus"></span></button>
+      </div>
+      <button id="undoBtn" class="icon-btn hide-mobile" title="撤销（Ctrl+Z）" aria-label="撤销"><span data-icon="undo"></span></button>
+      <button id="redoBtn" class="icon-btn hide-mobile" title="重做（Ctrl+Y）" aria-label="重做"><span data-icon="redo"></span></button>
+      <button id="themeBtn" class="icon-btn" title="切换深色 / 浅色" aria-label="切换主题"><span data-icon="moon"></span></button>
+      <button id="assistantTopBtn" class="btn btn-brand btn-sm"><span data-icon="sparkles"></span><span class="hide-mobile">助手</span></button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- 左侧抽屉 / 侧边栏 (W03 / M04) -->
+    <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+    <aside id="leftPanel" class="left-panel" aria-label="项目与分集导航">
+      <div class="sidebar-top">
+        <button id="backHomeBtn" class="proj-switcher" title="返回项目空间首页">
+          <span data-icon="chevronLeft"></span>
+          <div class="proj-switcher-text">
+            <strong id="sidebarProjName">《西游记》</strong>
+            <span id="sidebarProjMeta">返回项目空间 · 16:9</span>
+          </div>
+          <span id="sidebarCloseBtn" class="mobile-only icon-btn-inline" aria-label="关闭抽屉"><span data-icon="x"></span></span>
+        </button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <div class="sb-section-label">分集画布</div>
+        <div id="episodeList" class="ep-list"></div>
+        <button id="newEpBtn" class="sb-outline-btn"><span data-icon="plus"></span><span>新建一集画布</span></button>
+
+        <div class="sb-section-label">项目共用素材库</div>
+        <div id="sidebarAssetLinks" class="sb-links"></div>
+
+        <button id="sidebarDirectorBtn" class="sb-director-cta">
+          <span data-icon="cube"></span>
+          <span>3D 导演台（摆位/运镜）</span>
+        </button>
+
+        <div class="sb-section-label">工作工具</div>
+        <div class="sb-mini-grid">
+          <button class="sb-mini-tab" data-panel="nodes"><span data-icon="plus"></span><span>加节点</span></button>
+          <button class="sb-mini-tab" data-panel="prompts"><span data-icon="book"></span><span>提示词</span></button>
+          <button class="sb-mini-tab" data-panel="tasks"><span data-icon="tasks"></span><span>任务</span></button>
+          <button class="sb-mini-tab" data-panel="lessons"><span data-icon="shield"></span><span>经验账</span></button>
+        </div>
+        <div id="sidebarSubPanel" class="sb-subpanel" hidden></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="muse-status-dot"></div>
+        <div>
+          <strong>Muse 空间已就绪</strong>
+          <p>素材跨集共用；失败记入经验账本避免盲重试。</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 中间主区：无限画布 (W03/W04/W06/W08/M02/M03) -->
+    <section id="canvasWrap" class="canvas-wrap">
+      <div id="canvasViewport" class="canvas-viewport">
+        <div id="world" class="world">
+          <svg id="edgesSvg" class="edges-svg" aria-hidden="true"></svg>
+          <div id="nodesLayer" class="nodes-layer"></div>
+        </div>
+        <div id="emptyHint" class="empty-hint" hidden>
+          <span data-icon="infinity"></span>
+          <p>当前分集画布是空的</p>
+          <p class="empty-sub">从底部工具坞添加节点，或打开「助手」按双轨模式拆镜<br>拖动空白处平移 · 滚轮/双指缩放 · 拖端口连线</p>
+        </div>
+      </div>
+
+      <!-- 移动端悬浮缩放角标 -->
+      <div id="zoomPillMobile" class="zoom-pill-mobile">100%</div>
+
+      <!-- 桌面端小地图 -->
+      <div id="minimapWrap" class="minimap-wrap" title="小地图：点击或拖动定位">
+        <canvas id="minimap" width="128" height="84"></canvas>
+      </div>
+
+      <!-- 选中条 -->
+      <div id="selectionBar" class="selection-bar" hidden></div>
+
+      <!-- 节点编辑浮层 / 移动端底部抽屉 (W07 / M07) -->
+      <div id="editPanel" class="edit-panel" hidden></div>
+
+      <!-- 更多菜单 -->
+      <div id="moreMenu" class="more-menu" hidden></div>
+
+      <!-- 悬浮工具坞 (W03 / M02) -->
+      <nav id="dock" class="dock" aria-label="画布快捷工具坞">
+        <button class="dock-btn" data-dock="add-text"><span data-icon="text"></span><span class="dock-label">文本</span></button>
+        <button class="dock-btn" data-dock="add-image"><span data-icon="image"></span><span class="dock-label">图片</span></button>
+        <button class="dock-btn" data-dock="add-video"><span data-icon="video"></span><span class="dock-label">视频</span></button>
+        <button class="dock-btn hide-mobile" data-dock="add-audio"><span data-icon="audio"></span><span class="dock-label">音频</span></button>
+        <button class="dock-btn" data-dock="assets"><span data-icon="folder"></span><span class="dock-label">素材</span></button>
+        <button class="dock-btn dock-director" data-dock="director"><span data-icon="cube"></span><span class="dock-label">导演台</span></button>
+        <button class="dock-btn hide-mobile" data-dock="arrange"><span data-icon="arrange"></span><span class="dock-label">整理</span></button>
+        <button class="dock-btn" data-dock="more"><span data-icon="more"></span><span class="dock-label">更多</span></button>
+      </nav>
+
+      <div id="toast" class="toast" hidden></div>
+    </section>
+
+    <!-- 中间主区切换：项目共享素材库 (W05 / M05) -->
+    <section id="assetsView" class="assets-view" hidden aria-label="项目共享素材库">
+      <div class="assets-head">
+        <div>
+          <h2 id="assetsViewTitle">项目共享素材库</h2>
+          <p class="muted-sm">同一项目下所有分集画布共用。上一集提取的尾帧，可一键引用为下一集首帧。</p>
+        </div>
+        <div class="assets-head-actions">
+          <button id="assetsUploadBtn" class="btn btn-ghost"><span data-icon="upload"></span><span>上传素材</span></button>
+          <button id="assetsBackCanvasBtn" class="btn btn-brand">返回当前集画布</button>
+        </div>
+      </div>
+      <div id="assetsTabs" class="assets-tabs"></div>
+      <div id="assetsGrid" class="assets-grid"></div>
+    </section>
+
+    <!-- 右侧抽屉：Muse 导演助手 + 失败经验自检 (W09) -->
+    <aside id="assistantPanel" class="assistant-panel" aria-label="Muse 导演助手">
+      <div class="assistant-head">
+        <span class="assistant-title"><span data-icon="sparkles"></span><span>Muse 导演助手</span></span>
+        <button id="assistantCloseBtn" class="icon-btn" aria-label="关闭助手"><span data-icon="x"></span></button>
+      </div>
+      <div class="assistant-tabs">
+        <button class="as-tab active" data-astab="split">双轨拆镜</button>
+        <button class="as-tab" data-astab="lessons">避坑经验</button>
+        <button class="as-tab" data-astab="skills">技能包</button>
+      </div>
+      <div id="assistantSplitBody" class="assistant-body">
+        <p class="assistant-note">按<strong>导演视角</strong>（而非技术术语）把创意拆成连贯分镜，自动带上景别、焦段、起势/接触/落点与上集尾帧衔接。本地规则生成，无需外部账号。</p>
+
+        <label class="field-label">当前轨道</label>
+        <div class="seg-row" id="assistantTrackSeg">
+          <button type="button" class="seg-btn active" data-track="story">故事 / 武打短片</button>
+          <button type="button" class="seg-btn" data-track="art">艺术风景 / 意境</button>
+        </div>
+
+        <label class="field-label" for="ideaInput">创意 / 剧情一句话</label>
+        <textarea id="ideaInput" class="text-input" rows="4" placeholder="故事/武打：孙悟空在南天门与天兵交手，金箍棒起势横扫震退前排，慢落定格收尾&#10;艺术风景：清晨薄雾漫过冷杉山谷，一束金光穿透云隙缓慢推进"></textarea>
+
+        <div class="edit-grid">
+          <div>
+            <label class="field-label" for="shotCountSelect">分镜数量</label>
+            <select id="shotCountSelect" class="select-input">
+              <option value="0">自动</option>
+              <option value="3">3 镜</option>
+              <option value="4">4 镜</option>
+              <option value="5">5 镜</option>
+              <option value="6">6 镜</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="shotPaceSelect">动作节奏</label>
+            <select id="shotPaceSelect" class="select-input">
+              <option value="combat">武打快切</option>
+              <option value="narrative">剧情叙事</option>
+              <option value="ambient">意境慢推</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="assistant-actions">
+          <button id="splitBtn" class="btn btn-ghost"><span data-icon="list"></span><span>拆镜预览</span></button>
+          <button id="generatePipelineBtn" class="btn btn-brand"><span data-icon="sparkles"></span><span>铺到画布</span></button>
+        </div>
+        <div id="shotPreview" class="shot-preview"></div>
+      </div>
+
+      <div id="assistantLessonsBody" class="assistant-body" hidden></div>
+      <div id="assistantSkillsBody" class="assistant-body" hidden></div>
+    </aside>
+  </main>
+</div>
 
 <input type="file" id="globalFileInput" accept="image/*,video/*,audio/*" hidden>
 
 <script src="src/executors.js"></script>
-<script src="src/director.js"></script>
-<script src="src/app.js"></script>
+<script type="module" src="src/director.js"></script>
+<script type="module" src="src/app.js"></script>
 </body>
 </html>
