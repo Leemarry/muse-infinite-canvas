@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Muse 无限画布</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-logo" data-icon="canvas"></span>
+    <span class="brand-name">Muse 无限画布</span>
+  </div>
+
+  <div class="board-bar">
+    <select id="boardSelect" class="board-select" aria-label="切换画板"></select>
+    <button id="boardNewBtn" class="icon-btn" title="新建画板" aria-label="新建画板"><span data-icon="plus"></span></button>
+    <button id="boardRenameBtn" class="icon-btn hide-mobile" title="重命名画板" aria-label="重命名画板"><span data-icon="edit"></span></button>
+    <button id="boardDeleteBtn" class="icon-btn hide-mobile" title="删除画板" aria-label="删除画板"><span data-icon="trash"></span></button>
+    <span id="saveState" class="save-state hide-mobile">已保存</span>
+  </div>
+
+  <div class="top-actions">
+    <button id="undoBtn" class="icon-btn hide-mobile" title="撤销（Ctrl+Z）" aria-label="撤销"><span data-icon="undo"></span></button>
+    <button id="redoBtn" class="icon-btn hide-mobile" title="重做（Ctrl+Y）" aria-label="重做"><span data-icon="redo"></span></button>
+    <div class="zoom-box hide-mobile">
+      <button id="zoomOutBtn" class="icon-btn" title="缩小" aria-label="缩小"><span data-icon="minus"></span></button>
+      <button id="zoomLabel" class="zoom-label" title="缩放至 100%">100%</button>
+      <button id="zoomInBtn" class="icon-btn" title="放大" aria-label="放大"><span data-icon="plus"></span></button>
+    </div>
+    <span id="zoomLabelMobile" class="zoom-label-mobile">100%</span>
+    <button id="fitBtn" class="icon-btn hide-mobile" title="适应全部节点" aria-label="适应全部节点"><span data-icon="fit"></span></button>
+    <button id="assistantTopBtn" class="icon-btn" title="画布助手" aria-label="画布助手"><span data-icon="sparkles"></span></button>
+    <button id="themeBtn" class="icon-btn" title="切换深色 / 浅色" aria-label="切换主题"><span data-icon="moon"></span></button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 左侧面板：节点 / 素材沉淀 / 提示词库 / 任务队列 -->
+  <aside id="leftPanel" class="left-panel" aria-label="功能面板">
+    <div class="panel-head">
+      <nav class="panel-tabs" role="tablist">
+        <button class="panel-tab active" data-tab="nodes" role="tab"><span data-icon="plus"></span><span>节点</span></button>
+        <button class="panel-tab" data-tab="assets" role="tab"><span data-icon="assets"></span><span>素材</span></button>
+        <button class="panel-tab" data-tab="prompts" role="tab"><span data-icon="book"></span><span>提示词</span></button>
+        <button class="panel-tab" data-tab="tasks" role="tab"><span data-icon="tasks"></span><span>任务</span></button>
+      </nav>
+      <button id="panelCloseBtn" class="icon-btn panel-close" aria-label="关闭面板"><span data-icon="x"></span></button>
+    </div>
+    <div id="panelContent" class="panel-content"></div>
+  </aside>
+
+  <!-- 画布区 -->
+  <section id="canvasWrap" class="canvas-wrap">
+    <div id="canvasViewport" class="canvas-viewport">
+      <div id="world" class="world">
+        <svg id="edgesSvg" class="edges-svg" aria-hidden="true"></svg>
+        <div id="nodesLayer" class="nodes-layer"></div>
+      </div>
+      <div id="emptyHint" class="empty-hint" hidden>
+        <span data-icon="canvas"></span>
+        <p>画板是空的</p>
+        <p class="empty-sub">从左侧「节点」添加，或打开「助手」生成一条流水线<br>拖动空白处平移 · 滚轮缩放 · 拖端口连线</p>
+      </div>
+    </div>
+
+    <div id="minimapWrap" class="minimap-wrap" title="小地图：点击或拖动定位">
+      <canvas id="minimap" width="118" height="80"></canvas>
+    </div>
+
+    <div id="selectionBar" class="selection-bar" hidden></div>
+
+    <div id="editPanel" class="edit-panel" hidden></div>
+
+    <div id="moreMenu" class="more-menu" hidden></div>
+
+    <nav id="dock" class="dock" aria-label="工具坞">
+      <button class="dock-btn" data-dock="nodes"><span data-icon="plus"></span><span class="dock-label">添加</span></button>
+      <button class="dock-btn" data-dock="assets"><span data-icon="assets"></span><span class="dock-label">素材</span></button>
+      <button class="dock-btn" data-dock="prompts"><span data-icon="book"></span><span class="dock-label">提示词</span></button>
+      <button class="dock-btn" data-dock="tasks"><span data-icon="tasks"></span><span class="dock-label">任务</span></button>
+      <button class="dock-btn" data-dock="assistant"><span data-icon="sparkles"></span><span class="dock-label">助手</span></button>
+      <button class="dock-btn" data-dock="arrange"><span data-icon="arrange"></span><span class="dock-label">整理</span></button>
+      <button class="dock-btn" data-dock="fit"><span data-icon="fit"></span><span class="dock-label">适应</span></button>
+      <button class="dock-btn" data-dock="more"><span data-icon="more"></span><span class="dock-label">更多</span></button>
+    </nav>
+
+    <div id="toast" class="toast" hidden></div>
+  </section>
+
+  <!-- 画布助手 -->
+  <aside id="assistantPanel" class="assistant-panel" aria-label="画布助手">
+    <div class="assistant-head">
+      <span class="assistant-title"><span data-icon="sparkles"></span><span>画布助手</span></span>
+      <button id="assistantCloseBtn" class="icon-btn" aria-label="关闭助手"><span data-icon="x"></span></button>
+    </div>
+    <div class="assistant-body">
+      <p class="assistant-note">输入一句创意，本地规则拆成 3–6 个分镜，生成「文本 → 图片 → 视频」流水线并自动连线。<strong>本地拆分，未调用外部 AI。</strong></p>
+      <label class="field-label" for="ideaInput">创意</label>
+      <textarea id="ideaInput" class="text-input" rows="4" placeholder="例如：一只橘猫在雨夜的便利店门口等主人，霓虹灯映在水洼里，最后主人撑伞出现"></textarea>
+      <label class="field-label" for="shotCountSelect">分镜数量</label>
+      <select id="shotCountSelect" class="select-input">
+        <option value="0">自动（按创意长度）</option>
+        <option value="3">3 个分镜</option>
+        <option value="4">4 个分镜</option>
+        <option value="5">5 个分镜</option>
+        <option value="6">6 个分镜</option>
+      </select>
+      <div class="assistant-actions">
+        <button id="splitBtn" class="btn btn-ghost"><span data-icon="list"></span><span>本地拆分预览</span></button>
+        <button id="generatePipelineBtn" class="btn btn-primary"><span data-icon="sparkles"></span><span>生成流水线</span></button>
+      </div>
+      <div id="shotPreview" class="shot-preview"></div>
+    </div>
+  </aside>
+</main>
+
+<input type="file" id="globalFileInput" accept="image/*,video/*,audio/*" hidden>
+
+<script src="src/executors.js"></script>
+<script src="src/director.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>

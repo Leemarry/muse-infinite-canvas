@@ -1,0 +1,12 @@
+{
+  "name": "muse-infinite-canvas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Muse无限画布：节点连线生图生视频调度台，含3D导演台。全中文，手机触控优先+网页可用。",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs 5173"
+  },
+  "license": "MIT"
+}
