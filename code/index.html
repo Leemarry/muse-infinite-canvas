@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="classic">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -26,7 +26,7 @@
     </div>
     <div class="home-actions">
       <button id="homeSkillsBtn" class="btn-chip" title="导演技能与避坑经验"><span data-icon="book"></span><span>导演技能 / 经验</span></button>
-      <button id="homeThemeBtn" class="icon-btn" title="切换深色 / 浅色" aria-label="切换主题"><span data-icon="moon"></span></button>
+      <button id="homeThemeBtn" class="icon-btn" title="切换主题：黑白经典 / 暖纸 / 暖夜护眼" aria-label="切换主题"><span data-icon="moon"></span></button>
       <button id="homeNewProjectBtn" class="btn btn-brand"><span data-icon="plus"></span><span>新建项目</span></button>
     </div>
   </header>
@@ -115,7 +115,7 @@
       </div>
       <button id="undoBtn" class="icon-btn hide-mobile" title="撤销（Ctrl+Z）" aria-label="撤销"><span data-icon="undo"></span></button>
       <button id="redoBtn" class="icon-btn hide-mobile" title="重做（Ctrl+Y）" aria-label="重做"><span data-icon="redo"></span></button>
-      <button id="themeBtn" class="icon-btn" title="切换深色 / 浅色" aria-label="切换主题"><span data-icon="moon"></span></button>
+      <button id="themeBtn" class="icon-btn" title="切换主题：黑白经典 / 暖纸 / 暖夜护眼" aria-label="切换主题"><span data-icon="moon"></span></button>
       <button id="assistantTopBtn" class="btn btn-brand btn-sm"><span data-icon="sparkles"></span><span class="hide-mobile">助手</span></button>
     </div>
   </header>
@@ -241,7 +241,7 @@
         <button class="as-tab" data-astab="skills">技能包</button>
       </div>
       <div id="assistantSplitBody" class="assistant-body">
-        <p class="assistant-note">按<strong>导演视角</strong>（而非技术术语）把创意拆成连贯分镜，自动带上景别、焦段、起势/接触/落点与上集尾帧衔接。本地规则生成，无需外部账号。</p>
+        <p class="assistant-note">按<strong>导演视角</strong>（而非技术术语）把创意拆成连贯分镜，自动带上景别、焦段、起势/接触/落点与上集尾帧衔接。本地规则生成，无需外部账号。先拆镜预览（可编辑），确认后再铺到画布，每镜自动建脚本→图片→视频并连好线。</p>
 
         <label class="field-label">当前轨道</label>
         <div class="seg-row" id="assistantTrackSeg">
@@ -287,6 +287,7 @@
 </div>
 
 <input type="file" id="globalFileInput" accept="image/*,video/*,audio/*" hidden>
+<input type="file" id="importProjectInput" accept=".json,application/json" hidden>
 
 <script src="src/executors.js"></script>
 <script type="module" src="src/director.js"></script>

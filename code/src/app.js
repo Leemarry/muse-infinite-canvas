@@ -6,6 +6,12 @@
   'use strict';
 
   var STORAGE_KEY = 'muse-infinite-canvas-v2';
+  var THEME_KEY = 'muse-canvas-theme-choice-v1'; // 主题手动选择新键：旧默认值不冒充用户选择
+  var THEMES = [
+    { id: 'classic', name: '黑白经典' },
+    { id: 'warm', name: '暖纸' },
+    { id: 'warm-night', name: '暖夜护眼' }
+  ];
   var LEGACY_KEY = 'muse-infinite-canvas-v1';
 
   var NODE_TYPES = {
@@ -15,15 +21,16 @@
     audio:    { name: '音频',   desc: '旁白 / 音效 / 环境音',     w: 280, h: 126, icon: 'audio' },
     script:   { name: '脚本',   desc: '分镜 / 起势接触落点表',   w: 296, h: 214, icon: 'script' },
     upload:   { name: '上传',   desc: '本地图/片/音参考输入',     w: 280, h: 212, icon: 'upload' },
+    compose:  { name: '合成',   desc: '多段视频选段合成成片',   w: 332, h: 266, icon: 'film' },
     director: { name: '导演台', desc: '3D 素体走位 / 运镜双输出', w: 332, h: 248, icon: 'cube' }
   };
-  var TYPE_ORDER = ['text', 'image', 'video', 'audio', 'script', 'upload', 'director'];
-  var INPUT_ROLES = ['首帧', '尾帧', '参考图', '参考视频', '提示词', '音频'];
+  var TYPE_ORDER = ['text', 'image', 'video', 'audio', 'script', 'upload', 'compose', 'director'];
+  var INPUT_ROLES = ['首帧', '尾帧', '参考图', '参考视频', '提示词', '脚本', '音频', '构图', '选段'];
   var MODEL_HINTS = [
     { id: 'local-demo',  label: '本地演示' },
-    { id: 'claude-self', label: 'Muse 默认' },
-    { id: 'gemini-web',  label: 'Gemini · 生图/视频' },
-    { id: 'claude-mail', label: '其他 Muse 任务单' }
+    { id: 'claude-self', label: 'Muse 默认模型' },
+    { id: 'gemini-web',  label: 'Gemini 模型 · 生图/视频' },
+    { id: 'claude-mail', label: '其他 Muse 模型 · 派活' }
   ];
 
   var PRESET_PROMPTS = [
@@ -82,7 +89,9 @@
     trash:       svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
     copy:        svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
     camera:      svg('<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3"/>'),
-    loader:      svg('<path d="M12 3a9 9 0 1 0 9 9"/>')
+    loader:      svg('<path d="M12 3a9 9 0 1 0 9 9"/>'),
+    download:    svg('<path d="M12 4v11M6.5 10.5L12 16l5.5-5.5"/><path d="M4 20h16"/>'),
+    leaf:        svg('<path d="M5 19C5 10 12 4 20 4c0 8-5 15-13 15"/><path d="M5 19c3-6 7-9 11-11"/>')
   };
   function icon(n) { return '<span data-icon="' + n + '">' + (ICONS[n] || '') + '</span>'; }
   function hydrateIcons(root) {
@@ -206,10 +215,26 @@
       prompts: PRESET_PROMPTS.slice(),
       lessons: DEFAULT_LESSONS.slice(),
       tasks: [],
-      theme: 'light'
+      theme: 'classic'
     };
   }
 
+  /* 三主题：手动选择（新键）> 手机默认暖纸 / 桌面默认黑白经典。默认不写新键。 */
+  function isMobileLike() {
+    return window.innerWidth <= 760 ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 1024);
+  }
+  function resolveTheme() {
+    try {
+      var saved = localStorage.getItem(THEME_KEY);
+      if (THEMES.some(function (t) { return t.id === saved; })) return saved;
+    } catch (e) {}
+    return isMobileLike() ? 'warm' : 'classic';
+  }
+  function themeName(id) {
+    var t = THEMES.filter(function (x) { return x.id === id; })[0];
+    return t ? t.name : id;
+  }
   function loadState() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
@@ -219,7 +244,7 @@
           s.prompts = s.prompts || PRESET_PROMPTS.slice();
           s.lessons = s.lessons || DEFAULT_LESSONS.slice();
           s.tasks = s.tasks || [];
-          s.theme = s.theme === 'dark' ? 'dark' : 'light';
+          s.theme = resolveTheme(); // 主题只认新键手动选择；旧 theme 字段不冒充用户选择
           return s;
         }
       }
@@ -236,7 +261,7 @@
             prompts: PRESET_PROMPTS.concat(ls.prompts || []),
             lessons: DEFAULT_LESSONS.slice(),
             tasks: ls.tasks || [],
-            theme: ls.theme === 'dark' ? 'dark' : 'light'
+            theme: resolveTheme()
           };
         }
       }
@@ -245,6 +270,7 @@
   }
 
   var state = loadState() || sampleState();
+  state.theme = resolveTheme(); // 无手动选择时按设备默认（手机暖纸/桌面黑白经典），手动选择优先
   var view = { x: 60, y: 80, scale: 0.92 };
   var selectedNodeId = null, selectedEdgeId = null, editingNodeId = null, pendingPort = null;
   var activeSubPanel = null; // null | nodes | prompts | tasks | lessons
@@ -306,15 +332,24 @@
 
   /* ================= 主题 ================= */
   function applyTheme() {
+    if (!THEMES.some(function (t) { return t.id === state.theme; })) state.theme = resolveTheme();
     document.documentElement.setAttribute('data-theme', state.theme);
-    var ic = icon(state.theme === 'dark' ? 'sun' : 'moon');
-    if ($('themeBtn')) $('themeBtn').innerHTML = ic;
-    if ($('homeThemeBtn')) $('homeThemeBtn').innerHTML = ic;
+    var ic = icon(state.theme === 'warm-night' ? 'sun' : (state.theme === 'warm' ? 'leaf' : 'moon'));
+    var tip = '当前主题：' + themeName(state.theme) + '（点击循环：黑白经典 / 暖纸 / 暖夜护眼）';
+    if ($('themeBtn')) { $('themeBtn').innerHTML = ic; $('themeBtn').title = tip; }
+    if ($('homeThemeBtn')) { $('homeThemeBtn').innerHTML = ic; $('homeThemeBtn').title = tip; }
+  }
+  function setTheme(id, manual) {
+    if (!THEMES.some(function (t) { return t.id === id; })) return;
+    state.theme = id;
+    if (manual) { try { localStorage.setItem(THEME_KEY, id); } catch (e) {} }
+    applyTheme(); drawMinimap(); save();
   }
   function toggleTheme() {
-    state.theme = state.theme === 'dark' ? 'light' : 'dark';
-    applyTheme(); drawMinimap(); save();
-    toast(state.theme === 'dark' ? '已切换深色主题' : '已切换浅色主题');
+    var idx = THEMES.map(function (t) { return t.id; }).indexOf(state.theme);
+    var next = THEMES[(idx + 1) % THEMES.length].id;
+    setTheme(next, true);
+    toast('已切换「' + themeName(next) + '」主题（已记住你的选择）');
   }
 
   /* ================= 视图切换 ================= */
@@ -497,10 +532,20 @@
       });
     } else if (activeSubPanel === 'tasks') {
       if (!state.tasks.length) { box.innerHTML = '<div class="muted-sm" style="padding:6px">暂无任务记录。点击节点右下角 ▶ 运行。</div>'; return; }
+      var statusName = { done: '成功', failed: '失败', queued: '已派活', running: '运行中' };
       state.tasks.slice(0, 10).forEach(function (t) {
         var c = document.createElement('div'); c.className = 'mini-card';
-        c.innerHTML = '<strong>' + esc(t.title) + '</strong><p>' + esc(t.status) + ' · ' + esc(t.note || '') + '</p>';
+        c.innerHTML = '<strong>' + esc(t.title) + '</strong><p><span class="task-status ' + esc(t.status) + '">' +
+          esc(statusName[t.status] || t.status) + '</span> ' + esc(t.note || '') +
+          (t.retryVariable ? '<br>重试变量：' + esc(t.retryVariable) : '') + '</p>' +
+          (t.status === 'failed' && t.nodeId ? '<div style="margin-top:6px"><button class="mini-btn primary" data-retry="' + esc(t.id) + '">一键重试（记变量）</button></div>' : '');
         box.appendChild(c);
+      });
+      box.querySelectorAll('[data-retry]').forEach(function (b) {
+        b.onclick = function () {
+          var t = state.tasks.filter(function (x) { return x.id === b.getAttribute('data-retry'); })[0];
+          if (t) retryTask(t);
+        };
       });
     } else if (activeSubPanel === 'lessons') {
       state.lessons.slice(0, 4).forEach(function (l) {
@@ -522,6 +567,7 @@
     var g = 24 * view.scale;
     vp.style.backgroundSize = g + 'px ' + g + 'px';
     vp.style.backgroundPosition = (view.x % g) + 'px ' + (view.y % g) + 'px';
+    document.documentElement.style.setProperty('--port-scale', String(clamp(1 / view.scale, 1, 2.4)));
     var pct = Math.round(view.scale * 100) + '%';
     if ($('zoomLabel')) $('zoomLabel').textContent = pct;
     if ($('zoomPillMobile')) $('zoomPillMobile').textContent = pct;
@@ -577,6 +623,13 @@
       var modelLabel = (MODEL_HINTS.filter(function (m) { return m.id === n.executor; })[0] || {}).label || 'Muse 默认';
       var isGem = n.executor === 'gemini-web';
 
+      var incomingRefs = ep().edges.filter(function (e) { return e.to === n.id; });
+      var refsHtml = incomingRefs.length
+        ? '<div class="node-refs">' + incomingRefs.slice(0, 3).map(function (e) {
+            var fn = nodeById(e.from);
+            return '<span class="node-ref">←<b>' + esc(e.role || '参考') + '</b>·' + esc(fn ? fn.title : '上游') + '</span>';
+          }).join('') + (incomingRefs.length > 3 ? '<span class="node-ref">+' + (incomingRefs.length - 3) + '</span>' : '') + '</div>'
+        : '';
       var inner = '';
       if (n.type === 'text' || n.type === 'script') {
         inner = '<div class="node-prompt-box"><strong>' + esc(n.title.split('·')[1] || n.title) + '</strong><div class="node-prompt">' + esc((n.output && n.output.value) || n.prompt || '双击写提示词/剧情') + '</div></div>';
@@ -595,6 +648,14 @@
         inner = n.output && n.output.kind === 'audio' && n.output.value
           ? '<div class="node-audio-box"><audio controls src="' + esc(n.output.value) + '"></audio></div>'
           : '<div class="node-prompt-box"><div class="node-prompt">' + esc(n.prompt || '点击编辑配音/音效提示词') + '</div></div>';
+      } else if (n.type === 'compose') {
+        var segCount = incomingRefs.length;
+        inner = '<div class="node-media">' +
+          (n.output && n.output.kind === 'video' && n.output.value
+            ? '<video src="' + esc(n.output.value) + '" controls muted playsinline></video>'
+            : '<div class="node-media-ph ph-compose"><span class="node-media-pill">选段合成</span>' + icon('film') +
+              '<span style="font-size:11px;opacity:.9">已连入 ' + segCount + ' 段 · 按连线顺序合成</span></div>') +
+          '</div>' + (n.prompt ? '<div class="node-prompt" style="-webkit-line-clamp:2">' + esc(n.prompt) + '</div>' : '');
       } else {
         var mediaHtml = '';
         if (n.output && n.output.kind === 'video' && n.output.value) mediaHtml = '<video src="' + esc(n.output.value) + '" controls muted></video>';
@@ -612,9 +673,9 @@
       if (n.type === 'director') {
         foot = '<span class="executor-pill">双端口输出</span><button class="director-open-btn" data-act="director">打开导演台</button>';
       } else {
-        foot = '<span class="executor-pill' + (isGem ? ' gem' : '') + '">' + esc(modelLabel) + '</span>' +
-          (n.type === 'video' ? '<button class="node-link-act" data-act="tail" title="提取尾帧存到共享素材库">提尾帧</button>' : '') +
-          '<button class="run-btn' + (runningNodes[n.id] ? ' running' : '') + '" data-act="run" title="运行 / 派活">' + icon(runningNodes[n.id] ? 'loader' : 'play') + '</button>';
+        foot = '<span class="executor-pill' + (isGem ? ' gem' : '') + '">' + esc(n.type === 'compose' ? '浏览器合成/任务单' : modelLabel) + '</span>' +
+          (n.type === 'video' ? '<button class="node-link-act" data-act="tail" title="提取尾帧存到共享素材库">提尾帧</button><button class="node-link-act" data-act="tail-next" title="抽尾帧建下一镜并自动连首帧">接下一镜</button>' : '') +
+          '<button class="run-btn' + (runningNodes[n.id] ? ' running' : '') + '" data-act="run" title="' + (n.type === 'compose' ? '合成成片' : '运行 / 派活') + '">' + icon(runningNodes[n.id] ? 'loader' : 'play') + '</button>';
       }
 
       var ports = '<span class="port port-in" data-port="in" title="输入端口"></span>';
@@ -627,7 +688,7 @@
 
       el.innerHTML =
         '<div class="node-title-out"><span class="node-title-ico">' + icon(sp.icon) + '</span><span class="node-title-text">' + esc(n.title) + '</span><span class="node-badge ' + badgeCls + '">' + esc(badgeTxt) + '</span></div>' +
-        '<div class="node-card"><div class="node-body">' + inner + '</div><div class="node-foot">' + foot + '</div></div>' +
+        '<div class="node-card"><div class="node-body">' + inner + refsHtml + '</div><div class="node-foot">' + foot + '</div></div>' +
         ports;
       nodesLayer.appendChild(el);
     });
@@ -674,7 +735,7 @@
     var spanX = Math.max(600, maxX - minX + 160), spanY = Math.max(400, maxY - minY + 160);
     var sc = Math.min((w - 12) / spanX, (h - 12) / spanY);
     var ox = (w - spanX * sc) / 2 - (minX - 80) * sc, oy = (h - spanY * sc) / 2 - (minY - 80) * sc;
-    var cmap = { text: '#3B82F6', image: '#16A34A', video: '#7C3AED', director: '#0891B2', audio: '#DB2777', script: '#EA580C', upload: '#D97706' };
+    var cmap = { text: '#3B82F6', image: '#16A34A', video: '#7C3AED', director: '#0891B2', audio: '#DB2777', script: '#EA580C', upload: '#D97706', compose: '#0F766E' };
     nodes.forEach(function (n) {
       ctx.fillStyle = cmap[n.type] || '#9CA3AF';
       ctx.globalAlpha = n.id === selectedNodeId ? 1 : 0.6;
@@ -694,7 +755,7 @@
     var r = vp.getBoundingClientRect();
     var x = opts.x != null ? opts.x : (-view.x + r.width / 2) / view.scale - sp.w / 2 + (Math.random() - 0.5) * 60;
     var y = opts.y != null ? opts.y : (-view.y + r.height / 2) / view.scale - sp.h / 2 + (Math.random() - 0.5) * 50;
-    pushHistory();
+    if (!opts.noHistory) pushHistory();
     var n = makeNode(type, x, y, opts.title, opts.prompt, opts.extra);
     ep().nodes.push(n); selectedNodeId = n.id;
     renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save();
@@ -706,7 +767,13 @@
     if (e.edges.some(function (x) { return x.from === fromId && x.to === toId && x.fromPort === fromPort; })) return toast('已存在连线');
     pushHistory();
     var fromN = nodeById(fromId);
-    var role = fromPort === 'out-video' ? '参考视频' : (fromN && fromN.type === 'image' ? '首帧' : (fromN && fromN.type === 'director' ? '构图' : '参考'));
+    var toN = nodeById(toId);
+    var role = fromPort === 'out-video' ? '参考视频'
+      : (toN && toN.type === 'compose' && fromN && (fromN.type === 'video' || fromN.type === 'upload') ? '选段'
+      : (fromN && fromN.type === 'script' ? (toN && toN.type === 'video' ? '提示词' : '脚本')
+      : (fromN && (fromN.type === 'image' || fromN.type === 'upload') ? '首帧'
+      : (fromN && fromN.type === 'director' ? '构图'
+      : (fromN && fromN.type === 'video' ? '参考视频' : '提示词')))));
     e.edges.push(makeEdge(fromId, fromPort, toId, toPort, role, fromN && fromN.type === 'director' ? 'edge-director' : ''));
     renderEdges(); save(); toast('已连线（' + role + '）');
   }
@@ -725,36 +792,335 @@
     renderNodes(); renderEdges(); fitAll(); save(); toast('已自动整理布局');
   }
 
+  /* ================= 引用链 / 运行前检查 / 下载备份（A2 B5 B6） ================= */
+  function nodeHasOutput(n) {
+    return !!(n && ((n.output && n.output.value) || n.outputImage || n.outputVideo));
+  }
+  function incomingInputs(nodeId) {
+    return ep().edges.filter(function (e) { return e.to === nodeId; }).map(function (e) {
+      var fn = nodeById(e.from);
+      return {
+        edgeId: e.id, fromId: e.from, fromTitle: fn ? fn.title : '上游节点',
+        fromType: fn ? fn.type : 'text', role: e.role || '参考',
+        kind: fn ? fn.type : 'text', hasOutput: nodeHasOutput(fn),
+        value: fn ? ((fn.output && fn.output.value) || fn.outputVideo || fn.outputImage || fn.prompt || '') : ''
+      };
+    });
+  }
+  function recordProvenance(n, inputs, status, executor, retryVariable) {
+    n.provenance = n.provenance || [];
+    n.provenance.unshift({
+      time: Date.now(), status: status, executor: executor || n.executor || '',
+      retryVariable: retryVariable || '',
+      inputs: inputs.map(function (i) {
+        return { fromId: i.fromId, fromTitle: i.fromTitle, fromType: i.fromType, role: i.role, hasOutput: !!i.hasOutput };
+      })
+    });
+    n.provenance = n.provenance.slice(0, 5);
+  }
+  function checkBeforeRun(n) {
+    var issues = [];
+    var inputs = incomingInputs(n.id);
+    if (n.type !== 'compose' && !(n.prompt || '').trim()) issues.push('提示词是空的');
+    if (n.type === 'video' && !inputs.some(function (i) { return i.role === '首帧' || i.role === '尾帧接首帧'; })) {
+      issues.push('视频节点没连首帧（纯文生视频一致性较差）');
+    }
+    ['首帧', '尾帧'].forEach(function (role) {
+      var c = inputs.filter(function (i) { return i.role === role; }).length;
+      if (c > 1) issues.push('「' + role + '」角色重复连入 ' + c + ' 条，只应保留 1 条');
+    });
+    inputs.forEach(function (i) {
+      if (['首帧', '尾帧', '参考图', '参考视频', '选段'].indexOf(i.role) >= 0 && !i.hasOutput) {
+        issues.push('上游「' + i.fromTitle + '」（' + i.role + '）还没生成/上传成品');
+      }
+    });
+    if (n.type === 'compose') {
+      var segs = inputs.filter(function (i) { return i.hasOutput; }).length;
+      if (segs < 2) issues.push('合成节点可合成的视频段只有 ' + segs + ' 段（需至少 2 段有成品），将改为生成合成任务单');
+    }
+    return issues;
+  }
+  function retryTask(t) {
+    var n = t.nodeId ? nodeById(t.nodeId) : null;
+    if (!n) return toast('原节点不在当前分集画布，请切到对应分集再重试');
+    var v = window.prompt('这次重试只改哪个变量？（记入任务与引用链，避免盲重试）',
+      t.retryVariable || '改提示词一个条件');
+    if (v == null) return;
+    runNode(n.id, { force: true, retryVariable: v.trim() || '未注明变量' });
+  }
+  function downloadUrl(url, filename) {
+    var a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  function safeFileName(name) {
+    return String(name || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+  }
+  function extOf(url, fallback) {
+    var m = String(url || '').match(/^data:([^;,]+)/);
+    if (m) {
+      var map = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/wav': 'wav', 'audio/mpeg': 'mp3' };
+      if (map[m[1]]) return map[m[1]];
+    }
+    var m2 = String(url || '').split('?')[0].match(/\.([a-zA-Z0-9]{2,5})$/);
+    return m2 ? m2[1].toLowerCase() : fallback;
+  }
+  function downloadNodeOutput(n) {
+    if (!n) return;
+    var kind = null, value = null;
+    if (n.output && n.output.value) { kind = n.output.kind; value = n.output.value; }
+    else if (n.outputVideo) { kind = 'video'; value = n.outputVideo; }
+    else if (n.outputImage) { kind = 'image'; value = n.outputImage; }
+    if (!value) return toast('这个节点还没有成品可下载，先运行生成');
+    if (kind === 'text' || (!kind && typeof value === 'string' && value.indexOf('data:') !== 0 && value.indexOf('blob:') !== 0 && value.indexOf('http') !== 0)) {
+      var blob = new Blob([String(value)], { type: 'text/plain;charset=utf-8' });
+      var u = URL.createObjectURL(blob);
+      downloadUrl(u, safeFileName(n.title) + '.txt');
+      setTimeout(function () { URL.revokeObjectURL(u); }, 3000);
+      return toast('已下载文本成品');
+    }
+    var fb = kind === 'video' ? 'mp4' : (kind === 'audio' ? 'wav' : 'png');
+    downloadUrl(value, safeFileName(n.title) + '.' + extOf(value, fb));
+    toast('已开始下载成品');
+  }
+  function sanitizeForExport(obj, counter) {
+    if (typeof obj === 'string') {
+      if (obj.indexOf('blob:') === 0) { counter.n++; return null; }
+      return obj;
+    }
+    if (Array.isArray(obj)) return obj.map(function (x) { return sanitizeForExport(x, counter); });
+    if (obj && typeof obj === 'object') {
+      var out = {};
+      Object.keys(obj).forEach(function (k) { out[k] = sanitizeForExport(obj[k], counter); });
+      return out;
+    }
+    return obj;
+  }
+  function exportProjectBackup() {
+    var counter = { n: 0 };
+    var backup = {
+      备份版本: 1, 类型: 'muse-infinite-canvas-project',
+      导出时间: new Date().toISOString(),
+      说明: '含项目/分集/节点/连线/素材引用；dataURL 素材已内嵌。blob 临时地址无法导出，已置空并计数，导入后需重新生成对应成品。大视频建议另行下载成品保存。',
+      失效临时地址数: 0,
+      项目: sanitizeForExport(JSON.parse(JSON.stringify(proj())), counter),
+      提示词库: state.prompts, 经验账: state.lessons, 任务记录: state.tasks
+    };
+    backup.失效临时地址数 = counter.n;
+    var text = JSON.stringify(backup, null, 2);
+    var blob = new Blob([text], { type: 'application/json' });
+    var u = URL.createObjectURL(blob);
+    downloadUrl(u, safeFileName(proj().name) + '-项目备份.json');
+    setTimeout(function () { URL.revokeObjectURL(u); }, 3000);
+    var mb = (text.length / 1048576).toFixed(1);
+    toast('已导出项目备份（约 ' + mb + 'MB' + (counter.n ? '，' + counter.n + ' 个临时地址已失效标注' : '') + '）' +
+      (text.length > 4 * 1048576 ? '；文件较大，请妥善保存' : ''));
+  }
+  function importProjectBackup(file) {
+    var rd = new FileReader();
+    rd.onload = function () {
+      try {
+        var data = JSON.parse(String(rd.result));
+        var p = data && (data.项目 || data.project);
+        if (!p || !Array.isArray(p.episodes) || !p.episodes.length) throw new Error('格式不对');
+        pushHistory();
+        var copy = JSON.parse(JSON.stringify(p));
+        copy.id = uid('proj');
+        copy.name = (copy.name || '导入项目') + '（导入）';
+        copy.assets = copy.assets || [];
+        if (!copy.episodes.some(function (e) { return e.id === copy.activeEpisodeId; })) {
+          copy.activeEpisodeId = copy.episodes[0].id;
+        }
+        state.projects.unshift(copy);
+        state.activeProjectId = copy.id;
+        showView('canvas');
+        toast('已导入项目「' + copy.name + '」（未覆盖现有项目）');
+      } catch (e) {
+        toast('导入失败：不是有效的画布项目备份 JSON');
+      }
+    };
+    rd.readAsText(file);
+  }
+
   /* 选中条（视频节点展示标准全套快捷操作条：保存素材 / 提首尾帧 / 提取音轨 / 分离音视频 / 截取片段 / 超分 / 替换） */
+  function extractFrameDataUrl(node, which, cb) {
+    var isFirst = which === 'first';
+    if (node.output && node.output.kind === 'video' && node.output.value) {
+      var v = document.createElement('video');
+      v.crossOrigin = 'anonymous'; v.muted = true; v.playsInline = true; v.src = node.output.value;
+      var done = false;
+      var finish = function (url) { if (!done) { done = true; cb(url); } };
+      v.onloadedmetadata = function () {
+        try { v.currentTime = isFirst ? Math.min(0.05, v.duration || 0) : Math.max(0, (v.duration || 1) - 0.1); }
+        catch (e) { finish(node.outputImage || null); }
+      };
+      v.onseeked = function () {
+        try {
+          var c = document.createElement('canvas');
+          c.width = v.videoWidth || 1280; c.height = v.videoHeight || 720;
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+          finish(c.toDataURL('image/png'));
+        } catch (err) { finish(node.outputImage || null); }
+      };
+      v.onerror = function () { finish(node.outputImage || null); };
+      setTimeout(function () { finish(node.outputImage || null); }, 8000);
+    } else {
+      cb(node.outputImage || null);
+    }
+  }
   function extractEdgeFrame(node, which) {
     var p = proj(), curEp = ep();
     var isFirst = which === 'first';
-    var addAsset = function (dataUrl) {
+    extractFrameDataUrl(node, which, function (dataUrl) {
       p.assets.unshift({
         id: uid('a'), kind: 'image', isTail: !isFirst,
         name: curEp.name.split('·')[0].trim() + ' · ' + node.title + (isFirst ? ' 首帧' : ' 尾帧'),
         from: curEp.name, epName: curEp.name, ph: isFirst ? 'ph-img' : 'ph-tail', value: dataUrl || null, createdAt: Date.now()
       });
       renderWorkspace(); save();
-      toast((isFirst ? '首帧' : '尾帧') + '已归档至「' + p.name + '」共享素材库');
-    };
-    if (node.output && node.output.kind === 'video' && node.output.value) {
-      var v = document.createElement('video');
-      v.crossOrigin = 'anonymous'; v.muted = true; v.src = node.output.value;
-      v.onloadedmetadata = function () { v.currentTime = isFirst ? Math.min(0.05, v.duration || 0) : Math.max(0, (v.duration || 1) - 0.1); };
-      v.onseeked = function () {
-        try {
-          var c = document.createElement('canvas'); c.width = v.videoWidth || 1280; c.height = v.videoHeight || 720;
-          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-          addAsset(c.toDataURL('image/png'));
-        } catch (err) { addAsset(null); }
-      };
-      v.onerror = function () { addAsset(null); };
-    } else {
-      addAsset(node.outputImage || null);
-    }
+      toast(dataUrl
+        ? (isFirst ? '首帧' : '尾帧') + '已归档至「' + p.name + '」共享素材库'
+        : '未抽到' + (isFirst ? '首帧' : '尾帧') + '（节点无视频成品），素材库已留占位记录');
+    });
   }
   function extractTailFrame(node) { return extractEdgeFrame(node, 'last'); }
+
+  /* A4 尾帧一键接下一镜 */
+  function tailToNextShot(node) {
+    extractFrameDataUrl(node, 'last', function (dataUrl) {
+      pushHistory();
+      var style = proj().styleContract || '';
+      var tailImg = makeNode('image', node.x + node.w + 70, node.y, '尾帧 · ' + node.title,
+        '上一镜尾帧，作为下一镜首帧严格延续人物位置、朝向、持物与光影色温。',
+        { badge: dataUrl ? '尾帧已抽取' : '待补尾帧', evalStatus: dataUrl ? 'passed' : 'pending',
+          output: { kind: dataUrl ? 'image' : null, value: dataUrl || null }, outputImage: dataUrl || null,
+          config: { ph: 'ph-tail', pill: '★ 尾帧→首帧', isTail: true } });
+      var nextVid = makeNode('video', tailImg.x + tailImg.w + 70, node.y, '视频 · 下一镜（承接' + node.title + '）',
+        '严格延续首帧（上一镜尾帧）的人物位置、朝向、持物与光影色温，动作自然衔接无跳切。' +
+        (style ? '风格契约：' + style : '') +
+        (node.prompt ? '上一镜要点：' + String(node.prompt).slice(0, 160) : ''),
+        { badge: dataUrl ? '首帧已连' : '待补首帧', config: { ph: 'ph-vid', pill: '尾帧接首帧' } });
+      ep().nodes.push(tailImg, nextVid);
+      ep().edges.push(makeEdge(node.id, 'out', tailImg.id, 'in', '提取尾帧', 'edge-cross'));
+      ep().edges.push(makeEdge(tailImg.id, 'out', nextVid.id, 'in', '首帧', 'edge-image'));
+      if (dataUrl) {
+        proj().assets.unshift({ id: uid('a'), kind: 'image', isTail: true,
+          name: ep().name.split('·')[0].trim() + ' · ' + node.title + ' 尾帧',
+          from: ep().name, epName: ep().name, ph: 'ph-tail', value: dataUrl, createdAt: Date.now() });
+      }
+      selectedNodeId = nextVid.id;
+      renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save();
+      toast(dataUrl ? '已抽尾帧并建下一镜，首帧边已自动连好' : '未抽到尾帧（无视频成品），已建下一镜待补首帧');
+    });
+  }
+
+  /* A3 选段合成：浏览器真合成（无音轨）/ 不行则任务单兜底，绝不假装 */
+  function composeTaskSheet(node, inputs, reason) {
+    var sheet = {
+      任务单版本: 1, 标准规范: 'docs/STANDARD.md', 动作: 'compose', 动作说明: '选段合成成片',
+      项目: proj().name, 分集: ep().name, 节点ID: node.id, 节点标题: node.title,
+      提示词: node.prompt || '',
+      引用链: inputs.map(function (i) { return '←' + i.role + '·' + i.fromTitle + (i.hasOutput ? '（有成品）' : '（无成品）'); }),
+      合成顺序: inputs.map(function (i, idx) { return (idx + 1) + '. ' + i.fromTitle; }),
+      生成时间: new Date().toISOString(),
+      执行说明: '浏览器内未能真合成（' + reason + '）。请 Muse 用 FFmpeg 按连入顺序合成各段视频（保留音轨）为一条 MP4 后回填本节点。'
+    };
+    var blob = new Blob([JSON.stringify(sheet, null, 2)], { type: 'application/json' });
+    var u = URL.createObjectURL(blob);
+    downloadUrl(u, '合成任务单-' + safeFileName(node.title) + '.json');
+    setTimeout(function () { URL.revokeObjectURL(u); }, 3000);
+    return sheet;
+  }
+  function runCompose(node, inputs, opts) {
+    opts = opts || {};
+    var segs = inputs.filter(function (i) {
+      var fn = nodeById(i.fromId);
+      return fn && ((fn.output && fn.output.kind === 'video' && fn.output.value) || fn.outputVideo);
+    }).map(function (i) {
+      var fn = nodeById(i.fromId);
+      return { title: i.fromTitle, url: (fn.output && fn.output.value) || fn.outputVideo };
+    });
+    var finish = function (status, note) {
+      delete runningNodes[node.id];
+      node.badge = status === 'done' ? '成片待自检' : (status === 'queued' ? '已派任务单' : '失败·可重试');
+      recordProvenance(node, inputs, status, 'compose', opts.retryVariable);
+      state.tasks.unshift({ id: uid('t'), nodeId: node.id, title: node.title + ' · 选段合成',
+        status: status, note: note, time: Date.now(), retryVariable: opts.retryVariable || '' });
+      renderNodes(); renderSidebar(); save(); toast(note);
+      if (editingNodeId === node.id) openEditPanel(node.id);
+    };
+    if (segs.length < 2 || typeof MediaRecorder === 'undefined') {
+      composeTaskSheet(node, inputs, segs.length < 2 ? '可合成段数不足 2 段' : '浏览器不支持 MediaRecorder');
+      finish('queued', '已生成合成任务单交 Muse 用 FFmpeg 合成（未假装浏览器已合成）');
+      return;
+    }
+    runningNodes[node.id] = true; node.badge = '合成中 0/' + segs.length; renderNodes();
+    var canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720;
+    var ctx = canvas.getContext('2d');
+    var mime = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
+      .filter(function (m) { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } })[0];
+    if (!mime) {
+      composeTaskSheet(node, inputs, '浏览器无可用视频编码');
+      finish('queued', '已生成合成任务单交 Muse 合成（浏览器无可用编码）');
+      return;
+    }
+    var rec = new MediaRecorder(canvas.captureStream(30), { mimeType: mime, videoBitsPerSecond: 5000000 });
+    var chunks = [];
+    rec.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };
+    rec.onerror = function () { finish('failed', '合成录制失败，可重试或改走任务单'); };
+    rec.onstop = function () {
+      var blob = new Blob(chunks, { type: mime.split(';')[0] });
+      var fmt = mime.indexOf('mp4') >= 0 ? 'MP4' : 'WebM';
+      var apply = function (url, persisted) {
+        node.output = { kind: 'video', value: url };
+        node.config = node.config || {};
+        node.config.composeNote = '浏览器合成 ' + segs.length + ' 段 · ' + fmt + ' · 无音轨' + (persisted ? ' · 已持久化' : ' · 临时地址请立即下载');
+        finish('done', '已真合成 ' + segs.length + ' 段成片（' + fmt + '，浏览器合成无音轨' +
+          (persisted ? '，刷新保留' : '，文件较大请立即下载、刷新会丢') + '）');
+      };
+      if (blob.size <= 2.5 * 1048576) {
+        var rd = new FileReader();
+        rd.onload = function () { apply(String(rd.result), true); };
+        rd.onerror = function () { apply(URL.createObjectURL(blob), false); };
+        rd.readAsDataURL(blob);
+      } else {
+        apply(URL.createObjectURL(blob), false);
+      }
+    };
+    var idx = 0;
+    var playNext = function () {
+      if (idx >= segs.length) { try { rec.stop(); } catch (e) {} return; }
+      node.badge = '合成中 ' + (idx + 1) + '/' + segs.length; renderNodes();
+      var v = document.createElement('video');
+      v.crossOrigin = 'anonymous'; v.muted = true; v.playsInline = true; v.src = segs[idx].url;
+      var advanced = false;
+      var advance = function () { if (!advanced) { advanced = true; idx++; playNext(); } };
+      v.onloadedmetadata = function () {
+        if (idx === 0 && v.videoWidth && v.videoHeight) {
+          var sc = Math.min(1, 1280 / v.videoWidth, 720 / v.videoHeight);
+          canvas.width = Math.max(320, Math.round(v.videoWidth * sc / 2) * 2);
+          canvas.height = Math.max(180, Math.round(v.videoHeight * sc / 2) * 2);
+        }
+        v.play().catch(function () { advance(); });
+      };
+      var draw = function () {
+        if (advanced) return;
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        try { ctx.drawImage(v, 0, 0, canvas.width, canvas.height); } catch (e) {}
+        if (!v.ended && !v.paused) requestAnimationFrame(draw);
+      };
+      v.onplay = draw;
+      v.onended = advance;
+      v.onerror = function () {
+        composeTaskSheet(node, inputs, '第 ' + (idx + 1) + ' 段素材加载失败');
+        try { rec.stop(); } catch (e) {}
+        finish('queued', '第 ' + (idx + 1) + ' 段加载失败，已改生成合成任务单（未假装合成）');
+      };
+      setTimeout(advance, 65000); // 单段上限保护
+    };
+    rec.start(200);
+    playNext();
+  }
 
   function dispatchVideoAction(node, action, label) {
     var sheet = {
@@ -767,6 +1133,7 @@
       节点ID: node.id,
       节点标题: node.title,
       提示词: node.prompt || '',
+      引用链: incomingInputs(node.id).map(function (i) { return '←' + i.role + '·' + i.fromTitle; }),
       生成时间: new Date().toISOString(),
       执行说明: action === 'upscale'
         ? '前端占位钩子：由 Muse 调用超分模型（HD/4K）处理该节点视频后回填。'
@@ -778,7 +1145,7 @@
     a.download = '视频任务单-' + action + '-' + node.title + '.json';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
-    state.tasks.unshift({ id: uid('t'), title: node.title + ' · ' + label, status: 'queued', note: '已生成标准任务单交 Muse 执行', time: Date.now() });
+    state.tasks.unshift({ id: uid('t'), nodeId: node.id, title: node.title + ' · ' + label, status: 'queued', note: '已生成标准任务单交 Muse 执行', time: Date.now() });
     renderSidebar(); save();
     toast('已生成「' + label + '」标准任务单（由 Muse 调模型/FFmpeg 执行）');
   }
@@ -803,6 +1170,8 @@
         '<button id="vaTrim">截取片段</button>' +
         '<button class="primary" id="vaUp">超分 HD</button>' +
         '<button id="vaRepl">替换视频</button>' +
+        '<button class="primary" id="vaNext">尾帧接下一镜</button>' +
+        '<button id="vaDown">下载成品</button>' +
         '<button id="selEdit">编辑</button>' +
         '<button class="danger" id="selDel">删</button>';
       $('vaSave').onclick = function () {
@@ -816,15 +1185,19 @@
       $('vaTrim').onclick = function () { dispatchVideoAction(n, 'trim-clip', '截取片段'); };
       $('vaUp').onclick = function () { dispatchVideoAction(n, 'upscale', '超分 HD/4K'); };
       $('vaRepl').onclick = function () { uploadTargetNodeId = n.id; $('globalFileInput').click(); };
+      $('vaNext').onclick = function () { tailToNextShot(n); };
+      $('vaDown').onclick = function () { downloadNodeOutput(n); };
       $('selEdit').onclick = function () { openEditPanel(n.id); };
       $('selDel').onclick = function () { pushHistory(); var e = ep(); e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; }); e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; }); selectedNodeId = null; closeEditPanel(); renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save(); };
       return;
     }
     bar.innerHTML = '<span class="selection-name">' + esc(n.title) + '</span>' +
       '<button class="primary" id="selEdit">' + (n.type === 'director' ? '打开导演台' : '编辑') + '</button>' +
+      (n.type !== 'director' ? '<button id="selDown">下载成品</button>' : '') +
       '<button id="selDup">复制</button>' +
       '<button class="danger" id="selDel">删除</button>';
     $('selEdit').onclick = function () { if (n.type === 'director') openDirectorForNode(n); else openEditPanel(n.id); };
+    if ($('selDown')) $('selDown').onclick = function () { downloadNodeOutput(n); };
     $('selDup').onclick = function () { pushHistory(); var c = JSON.parse(JSON.stringify(n)); c.id = uid('n'); c.x += 36; c.y += 36; c.title += ' 副本'; ep().nodes.push(c); selectedNodeId = c.id; renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); save(); };
     $('selDel').onclick = function () { pushHistory(); var e = ep(); e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; }); e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; }); selectedNodeId = null; closeEditPanel(); renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save(); };
   }
@@ -837,7 +1210,8 @@
     var incoming = ep().edges.filter(function (e) { return e.to === nodeId; });
     var inHtml = incoming.length ? incoming.map(function (e) {
       var fn = nodeById(e.from);
-      var opts = INPUT_ROLES.map(function (r) { return '<option' + (e.role === r ? ' selected' : '') + '>' + r + '</option>'; }).join('');
+      var roles = INPUT_ROLES.indexOf(e.role) >= 0 ? INPUT_ROLES : INPUT_ROLES.concat([e.role]);
+      var opts = roles.map(function (r) { return '<option' + (e.role === r ? ' selected' : '') + '>' + r + '</option>'; }).join('');
       return '<div class="input-role-row"><span class="from-title">' + esc(fn ? fn.title : '上游') + '</span><select data-edge-role="' + esc(e.id) + '">' + opts + '</select></div>';
     }).join('') : '<div class="muted-sm">暂无连入节点，拖上游端口到这里即可连线。</div>';
 
@@ -846,22 +1220,33 @@
       '<div class="edit-head"><h3>' + esc(n.title) + '</h3><button class="icon-btn" id="edClose">' + icon('x') + '</button></div>' +
       '<div class="edit-grid">' +
         '<div><label class="field-label">节点标题</label><input class="text-input" id="edTitle" value="' + esc(n.title) + '"></div>' +
-        '<div><label class="field-label">执行通道</label><select class="select-input" id="edExec">' + modelOpts + '</select></div>' +
+        '<div><label class="field-label">生成模型</label><select class="select-input" id="edExec">' + modelOpts + '</select></div>' +
       '</div>' +
       '<label class="field-label">提示词 / 导演说明（写清景别、物理动作、光线）</label>' +
       '<textarea class="text-input" id="edPrompt" rows="3">' + esc(n.prompt) + '</textarea>' +
       '<label class="field-label">上游输入角色</label>' + inHtml +
+      (function () {
+        var last = n.provenance && n.provenance[0];
+        if (!last) return '<div class="ref-chain-box"><strong style="font-size:12px">引用链</strong><div class="ref-line">尚未运行，运行后这里记录用了哪些上游。</div></div>';
+        var stName = { done: '成功', failed: '失败', queued: '已派活', running: '运行中' }[last.status] || last.status;
+        return '<div class="ref-chain-box"><strong style="font-size:12px">引用链（最近一次运行 · ' + esc(stName) + '）</strong>' +
+          (last.inputs.length ? last.inputs.map(function (i) {
+            return '<div class="ref-line">←<b>' + esc(i.role) + '</b>·' + esc(i.fromTitle) + (i.hasOutput ? '' : '（当时无成品）') + '</div>';
+          }).join('') : '<div class="ref-line">无上游输入</div>') +
+          (last.retryVariable ? '<div class="ref-line">重试变量：' + esc(last.retryVariable) + '</div>' : '') + '</div>';
+      })() +
       '<div class="eval-box"><strong style="font-size:12px">AI 五步自检（身份 / 人数 / 肢体 / 道具 / 连续性）</strong>' +
         '<div class="eval-box-row">' +
           '<button class="eval-btn ok' + (n.evalStatus === 'passed' ? ' active' : '') + '" id="evPass">✓ 自检通过</button>' +
           '<button class="eval-btn bad' + (n.evalStatus === 'rejected' ? ' active' : '') + '" id="evReject">✕ 打回并记入经验账</button>' +
-          (n.type === 'video' ? '<button class="eval-btn" id="evTail">★ 截取尾帧入共享库</button>' : '') +
+          (n.type === 'video' ? '<button class="eval-btn" id="evTail">★ 截取尾帧入共享库</button><button class="eval-btn" id="evNext">尾帧接下一镜</button>' : '') +
         '</div>' +
       '</div>' +
       '<div class="edit-actions">' +
         '<button class="btn btn-ghost" id="edClose2">完成</button>' +
         (n.type === 'upload' ? '<button class="btn btn-ghost" id="edUpload">上传本地文件</button>' : '') +
-        '<button class="btn btn-brand" id="edRun">' + icon('play') + '<span>' + (n.executor === 'local-demo' ? '本地演示运行' : '生成派活任务单') + '</span></button>' +
+        '<button class="btn btn-ghost" id="edDown">' + icon('download') + '<span>下载成品</span></button>' +
+        '<button class="btn btn-brand" id="edRun">' + icon('play') + '<span>' + (n.type === 'compose' ? '合成成片' : (n.executor === 'local-demo' ? '本地演示运行' : '生成派活任务单')) + '</span></button>' +
       '</div>';
 
     $('edClose').onclick = $('edClose2').onclick = closeEditPanel;
@@ -883,6 +1268,8 @@
       renderNodes(); openEditPanel(n.id); renderSidebar(); save(); toast('已打回并写入避坑经验账本');
     };
     if ($('evTail')) $('evTail').onclick = function () { extractTailFrame(n); };
+    if ($('evNext')) $('evNext').onclick = function () { tailToNextShot(n); };
+    if ($('edDown')) $('edDown').onclick = function () { downloadNodeOutput(n); };
     if ($('edUpload')) $('edUpload').onclick = function () { uploadTargetNodeId = n.id; $('globalFileInput').click(); };
     $('edRun').onclick = function () { runNode(n.id); };
     hydrateIcons(panel);
@@ -892,15 +1279,24 @@
   /* 兼容旧入口：保留 extractTailFrame 引用（已升级支持提首帧+提尾帧） */
 
   /* 节点运行（复用 Executors.run） */
-  function runNode(nodeId) {
+  function runNode(nodeId, opts) {
+    opts = opts || {};
     var n = nodeById(nodeId); if (!n) return;
     if (n.type === 'director') return openDirectorForNode(n);
+    if (runningNodes[nodeId]) return toast('这个节点正在运行中');
+    if (!opts.force) {
+      var issues = checkBeforeRun(n);
+      if (issues.length) {
+        var ok = window.confirm('运行前检查发现问题：\n· ' + issues.join('\n· ') +
+          '\n\n仍要强行运行吗？（可能浪费生成额度）');
+        if (!ok) return toast('已取消运行，先补齐上游/首帧再跑');
+      }
+    }
+    var inputs = incomingInputs(nodeId);
+    if (n.type === 'compose') { runCompose(n, inputs, opts); return; }
     runningNodes[nodeId] = true; renderNodes();
-    var inputs = ep().edges.filter(function (e) { return e.to === nodeId; }).map(function (e) {
-      var fn = nodeById(e.from);
-      return { fromTitle: fn ? fn.title : '上游', role: e.role, kind: fn ? fn.type : 'text', value: fn ? (fn.output.value || fn.prompt || '') : '' };
-    });
-    var task = { id: uid('t'), boardId: ep().id, nodeId: n.id, nodeType: n.type, title: n.title, prompt: n.prompt, executor: n.executor, inputs: inputs };
+    var task = { id: uid('t'), boardId: ep().id, nodeId: n.id, nodeType: n.type, title: n.title,
+      prompt: n.prompt, executor: n.executor, inputs: inputs, retryVariable: opts.retryVariable || '' };
     var p = (window.Executors && window.Executors.run) ? window.Executors.run(task) : Promise.resolve({ status: 'queued', note: '已生成任务说明', outputs: { text: n.prompt } });
     p.then(function (res) {
       delete runningNodes[nodeId];
@@ -910,10 +1306,22 @@
         else if (res.outputs.audioUrl) { n.output = { kind: 'audio', value: res.outputs.audioUrl }; }
         else if (res.outputs.text) { n.output = { kind: 'text', value: res.outputs.text }; }
       }
-      n.badge = res.status === 'done' ? '待自检' : (res.status === 'queued' ? '已派任务单' : '失败');
-      state.tasks.unshift({ id: task.id, title: n.title, status: res.status, note: res.note, time: Date.now() });
+      n.badge = res.status === 'done' ? '待自检' : (res.status === 'queued' ? '已派任务单' : '失败·可重试');
+      recordProvenance(n, inputs, res.status, n.executor, opts.retryVariable);
+      state.tasks.unshift({ id: task.id, nodeId: n.id, title: n.title, status: res.status,
+        note: res.note, time: Date.now(), retryVariable: opts.retryVariable || '' });
       renderNodes(); renderSidebar(); save();
       toast(res.status === 'done' ? '演示产物已生成，记得点开做 5 步自检' : res.note);
+      if (editingNodeId === nodeId) openEditPanel(nodeId);
+    }).catch(function (err) {
+      delete runningNodes[nodeId];
+      n.badge = '失败·可重试';
+      recordProvenance(n, inputs, 'failed', n.executor, opts.retryVariable);
+      state.tasks.unshift({ id: task.id, nodeId: n.id, title: n.title, status: 'failed',
+        note: '执行失败：' + (err && err.message ? err.message : String(err)),
+        time: Date.now(), retryVariable: opts.retryVariable || '' });
+      renderNodes(); renderSidebar(); save();
+      toast('运行失败，已记入任务队列，可一键重试');
       if (editingNodeId === nodeId) openEditPanel(nodeId);
     });
   }
@@ -926,7 +1334,7 @@
       if (!node) node = addNode('director', { title: '3D 导演台 · 走位预演' });
     }
     window.DirectorStage.open(node, {
-      onThemeToggle: function (next) { state.theme = next; applyTheme(); save(); },
+      onThemeToggle: function (next) { setTheme(next, true); },
       onSave: function (sceneData) {
         node.config = node.config || {};
         node.config.director = sceneData;
@@ -984,6 +1392,7 @@
         '<div class="asset-card-body"><strong>' + esc(a.name) + '</strong><span>' + esc(a.from || '') + ' · ' + esc(a.epName || '共用') + '</span>' +
           '<div class="asset-card-foot">' +
             '<button class="mini-btn primary" data-use="' + esc(a.id) + '">引用为当前集首帧</button>' +
+            '<button class="mini-btn" data-down="' + esc(a.id) + '">下载</button>' +
             '<button class="mini-btn danger" data-del="' + esc(a.id) + '">删</button>' +
           '</div>' +
         '</div>';
@@ -1000,6 +1409,14 @@
           extra: { badge: asset.isTail ? '跨集首帧' : '共享素材', evalStatus: 'passed', output: { kind: asset.kind, value: asset.value }, outputImage: asset.kind === 'image' ? asset.value : null, config: { ph: asset.ph || 'ph-tail', isTail: !!asset.isTail, pill: asset.isTail ? '★ 跨集尾帧' : '共享素材' } }
         });
         toast('已将素材引用进「' + ep().name + '」画布');
+      };
+    });
+    grid.querySelectorAll('[data-down]').forEach(function (b) {
+      b.onclick = function () {
+        var asset = p.assets.filter(function (x) { return x.id === b.getAttribute('data-down'); })[0];
+        if (!asset || !asset.value) return toast('这个素材只有占位记录，没有文件可下载');
+        downloadUrl(asset.value, safeFileName(asset.name) + '.' + extOf(asset.value, asset.kind === 'video' ? 'mp4' : 'png'));
+        toast('已开始下载素材');
       };
     });
     grid.querySelectorAll('[data-del]').forEach(function (b) {
@@ -1081,6 +1498,7 @@
       if (act === 'run') runNode(nd0.id);
       else if (act === 'director') openDirectorForNode(nd0);
       else if (act === 'tail') extractTailFrame(nd0);
+      else if (act === 'tail-next') tailToNextShot(nd0);
       return;
     }
 
@@ -1095,7 +1513,7 @@
       }
       pendingPort = { nodeId: nid, port: pt };
       drag = { kind: 'port', nodeId: nid, port: pt };
-      vp.setPointerCapture(e.pointerId); return;
+      try { vp.setPointerCapture(e.pointerId); } catch (err) {} return;
     }
 
     if (e.target.classList && e.target.classList.contains('edge-hit')) {
@@ -1109,7 +1527,7 @@
       selectedNodeId = n.id; selectedEdgeId = null;
       drag = { kind: 'node', node: n, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, moved: false };
       renderNodes(); renderEdges(); renderSelectionBar();
-      vp.setPointerCapture(e.pointerId); return;
+      try { vp.setPointerCapture(e.pointerId); } catch (err) {} return;
     }
 
     if (pointers.size === 2) {
@@ -1117,7 +1535,7 @@
       pinchPrev = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y); drag = null; return;
     }
     drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, moved: false };
-    vp.classList.add('panning'); vp.setPointerCapture(e.pointerId);
+    vp.classList.add('panning'); try { vp.setPointerCapture(e.pointerId); } catch (err) {}
   });
   vp.addEventListener('pointermove', function (e) {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1160,7 +1578,7 @@
     } else if (drag && drag.kind === 'node' && drag.moved) {
       save();
     } else if (drag && drag.kind === 'pan' && !drag.moved) {
-      selectedNodeId = null; selectedEdgeId = null; closeEditPanel();
+      selectedNodeId = null; selectedEdgeId = null; closeEditPanel(); $('moreMenu').hidden = true;
       renderNodes(); renderEdges(); renderSelectionBar();
     }
     drag = null;
@@ -1173,8 +1591,12 @@
     else openEditPanel(n.id);
   });
   vp.addEventListener('wheel', function (e) {
-    e.preventDefault(); zoomAt(e.deltaY > 0 ? 0.9 : 1.11, e.clientX, e.clientY);
+    e.preventDefault();
+    var delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    var factor = Math.exp(-delta * (e.ctrlKey ? 0.01 : 0.0016));
+    zoomAt(clamp(factor, 0.8, 1.25), e.clientX, e.clientY);
   }, { passive: false });
+  vp.addEventListener('pointercancel', function (e) { pointers.delete(e.pointerId); drag = null; pinchPrev = 0; vp.classList.remove('panning'); });
 
   /* 小地图点击定位 */
   $('minimapWrap').addEventListener('pointerdown', function () { fitAll(); });
@@ -1237,27 +1659,52 @@
       $('shotPaceSelect').value = assistantTrack === 'art' ? 'ambient' : 'combat';
     };
   });
+  var lastIdea = null;
   $('splitBtn').onclick = function () {
-    lastShots = splitIdeaShots($('ideaInput').value, Number($('shotCountSelect').value), $('shotPaceSelect').value);
-    $('shotPreview').innerHTML = lastShots.map(function (s) {
-      return '<div class="shot-card"><div class="shot-card-head"><span class="shot-no">' + s.no + '</span><span>' + esc(s.title) + '</span><span class="shot-meta">' + esc(s.lens) + ' · ' + esc(s.dur) + '</span></div><div class="shot-desc">' + esc(s.desc) + '</div></div>';
-    }).join('');
+    lastIdea = $('ideaInput').value;
+    lastShots = splitIdeaShots(lastIdea, Number($('shotCountSelect').value), $('shotPaceSelect').value);
+    $('shotPreview').innerHTML = lastShots.map(function (s, idx) {
+      return '<div class="shot-card"><div class="shot-card-head"><span class="shot-no">' + s.no + '</span><span>' + esc(s.title) + '</span><span class="shot-meta">' + esc(s.lens) + ' · ' + esc(s.dur) + '</span></div>' +
+        '<textarea class="shot-edit" data-shot-idx="' + idx + '" rows="3" title="可编辑本镜描述">' + esc(s.desc) + '</textarea></div>';
+    }).join('') + '<p class="muted-sm">预览可直接改每镜描述；确认无误后点「铺到画布」，每镜自动建脚本→图片→视频并连好脚本/提示词/首帧边（不自动运行）。</p>';
   };
   $('generatePipelineBtn').onclick = function () {
-    if (!lastShots) $('splitBtn').click();
-    if (!lastShots || !lastShots.length) return;
-    pushHistory();
-    var startY = 120 + ep().nodes.length * 40, prevVid = null;
-    lastShots.forEach(function (s, idx) {
-      var x = 80 + idx * 370;
-      var tN = addNode('text', { x: x, y: startY, title: s.title, prompt: s.desc + '（' + s.lens + ' / ' + s.dur + '）' });
-      var vN = addNode('video', { x: x, y: startY + 230, title: '视频 · ' + s.title, prompt: s.desc, extra: { badge: s.dur, config: { ph: 'ph-vid', pill: s.lens + ' · ' + s.dur } } });
-      ep().edges.push(makeEdge(tN.id, 'out', vN.id, 'in', '分镜', 'edge-text'));
-      if (prevVid) ep().edges.push(makeEdge(prevVid.id, 'out', vN.id, 'in', '尾帧接首帧', 'edge-cross'));
-      prevVid = vN;
+    if (!lastShots || lastIdea !== $('ideaInput').value) {
+      $('splitBtn').click();
+      return toast('已生成拆镜预览，确认/编辑后再点「铺到画布」');
+    }
+    if (!lastShots.length) return;
+    document.querySelectorAll('.shot-edit').forEach(function (ta) {
+      var i = Number(ta.getAttribute('data-shot-idx'));
+      if (lastShots[i]) lastShots[i].desc = ta.value;
     });
-    renderNodes(); renderEdges(); fitAll(); save();
-    toast('已按' + (assistantTrack === 'art' ? '艺术风景' : '故事/武打') + '双轨拆镜铺到画布');
+    pushHistory();
+    var style = proj().styleContract || '';
+    var exist = ep().nodes;
+    var baseX = exist.length ? Math.min.apply(null, exist.map(function (n) { return n.x; })) : 80;
+    var baseY = exist.length ? Math.max.apply(null, exist.map(function (n) { return n.y + n.h; })) + 90 : 120;
+    var prevVid = null;
+    lastShots.forEach(function (shot, idx) {
+      var x = baseX + idx * 410;
+      var scriptN = makeNode('script', x, baseY, '脚本 · ' + shot.title,
+        shot.desc + '（' + shot.lens + ' / ' + shot.dur + '）' + (style ? '\n风格契约：' + style : ''),
+        { badge: '分镜脚本', executor: 'claude-self' });
+      var imgN = makeNode('image', x, baseY + 260, '图片 · ' + shot.title + '首帧',
+        '按脚本生成首帧：' + shot.desc + (style ? ' 风格契约：' + style : ''),
+        { badge: '待生成首帧', config: { ph: 'ph-img', pill: shot.lens + ' · 首帧' } });
+      var vidN = makeNode('video', x, baseY + 560, '视频 · ' + shot.title,
+        shot.desc + '（' + shot.lens + ' / ' + shot.dur + '）' + (style ? ' 风格契约：' + style : ''),
+        { badge: shot.dur, config: { ph: 'ph-vid', pill: shot.lens + ' · ' + shot.dur } });
+      ep().nodes.push(scriptN, imgN, vidN);
+      ep().edges.push(makeEdge(scriptN.id, 'out', imgN.id, 'in', '脚本', 'edge-text'));
+      ep().edges.push(makeEdge(scriptN.id, 'out', vidN.id, 'in', '提示词', 'edge-text'));
+      ep().edges.push(makeEdge(imgN.id, 'out', vidN.id, 'in', '首帧', 'edge-image'));
+      if (prevVid) ep().edges.push(makeEdge(prevVid.id, 'out', imgN.id, 'in', '参考图', 'edge-cross'));
+      prevVid = vidN;
+      selectedNodeId = vidN.id;
+    });
+    renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); fitAll(); save();
+    toast('已铺 ' + lastShots.length + ' 镜流水线（脚本→图片→视频，边已连好，未自动运行）');
   };
 
   /* 工具坞 */
@@ -1277,20 +1724,35 @@
           m.innerHTML =
             '<button class="more-item" id="mmDir">' + icon('cube') + '<span>添加导演台节点</span></button>' +
             '<button class="more-item" id="mmScr">' + icon('script') + '<span>添加脚本节点</span></button>' +
+            '<button class="more-item" id="mmCmp">' + icon('film') + '<span>添加合成节点</span></button>' +
             '<button class="more-item" id="mmUpl">' + icon('upload') + '<span>添加上传节点</span></button>' +
             '<button class="more-item" id="mmFit">' + icon('fit') + '<span>适应全部节点</span></button>' +
             '<button class="more-item" id="mmArr">' + icon('arrange') + '<span>自动整理布局</span></button>' +
-            '<button class="more-item" id="mmTheme">' + icon(state.theme === 'dark' ? 'sun' : 'moon') + '<span>切换深浅主题</span></button>' +
+            THEMES.map(function (t) {
+              return '<button class="more-item" data-mm-theme="' + t.id + '">' + icon(t.id === 'warm-night' ? 'sun' : (t.id === 'warm' ? 'leaf' : 'moon')) +
+                '<span>主题 · ' + t.name + '</span>' + (state.theme === t.id ? '<span class="more-cur">当前</span>' : '') + '</button>';
+            }).join('') +
+            '<button class="more-item" id="mmExport">' + icon('download') + '<span>导出项目备份</span></button>' +
+            '<button class="more-item" id="mmImport">' + icon('upload') + '<span>导入项目备份</span></button>' +
             '<button class="more-item danger" id="mmReset">' + icon('trash') + '<span>重置为示例数据</span></button>';
           $('mmDir').onclick = function () { addNode('director'); m.hidden = true; };
           $('mmScr').onclick = function () { addNode('script'); m.hidden = true; };
+          $('mmCmp').onclick = function () { addNode('compose'); m.hidden = true; };
           $('mmUpl').onclick = function () { addNode('upload'); m.hidden = true; };
           $('mmFit').onclick = function () { fitAll(); m.hidden = true; };
           $('mmArr').onclick = function () { arrangeLayout(); m.hidden = true; };
-          $('mmTheme').onclick = function () { toggleTheme(); m.hidden = true; };
+          m.querySelectorAll('[data-mm-theme]').forEach(function (b) {
+            b.onclick = function () {
+              setTheme(b.getAttribute('data-mm-theme'), true);
+              toast('已切换「' + themeName(state.theme) + '」主题（已记住你的选择）');
+              m.hidden = true;
+            };
+          });
+          $('mmExport').onclick = function () { exportProjectBackup(); m.hidden = true; };
+          $('mmImport').onclick = function () { $('importProjectInput').click(); m.hidden = true; };
           $('mmReset').onclick = function () {
             if (!window.confirm('重置为初始《西游记》双集示例数据？')) return;
-            localStorage.removeItem(STORAGE_KEY); state = sampleState(); applyTheme(); showView('home'); m.hidden = true;
+            localStorage.removeItem(STORAGE_KEY); state = sampleState(); state.theme = resolveTheme(); applyTheme(); showView('home'); m.hidden = true;
           };
           hydrateIcons(m);
         }
@@ -1318,6 +1780,12 @@
     this.value = '';
   };
 
+  $('importProjectInput').onchange = function () {
+    var f = this.files && this.files[0];
+    if (f) importProjectBackup(f);
+    this.value = '';
+  };
+
   /* 键盘快捷键 */
   window.addEventListener('keydown', function (e) {
     if (e.target.matches('input,textarea,select')) return;
@@ -1331,4 +1799,8 @@
   applyTheme();
   hydrateIcons(document);
   showView(state.viewMode || 'home');
+  /* 空闲时预加载导演台 UE 人偶模型，打开导演台不再干等 733KB */
+  var preloadDirector = function () { if (window.DirectorStage && window.DirectorStage.preload) window.DirectorStage.preload(); };
+  if (window.requestIdleCallback) window.requestIdleCallback(preloadDirector, { timeout: 3000 });
+  else setTimeout(preloadDirector, 1200);
 })();

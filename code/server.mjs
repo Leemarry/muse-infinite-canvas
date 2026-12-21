@@ -2,6 +2,7 @@
 // 用法：node server.mjs [端口，默认 5173]
 // 也可以不启服务器，直接用浏览器打开 index.html（file:// 可用）。
 import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,12 +55,22 @@ const server = createServer(async (req, res) => {
       return;
     }
     const data = await readFile(filePath);
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(filePath).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': data.length,
-      'Cache-Control': 'no-cache',
-    });
-    res.end(req.method === 'HEAD' ? undefined : data);
+    const ext = extname(filePath).toLowerCase();
+    /* 模型/库文件长期缓存，二次打开导演台不再重复下载 733KB */
+    const longCache = pathname.startsWith('/assets/') || pathname.startsWith('/vendor/');
+    const headers = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': longCache ? 'public, max-age=604800, immutable' : 'no-cache',
+    };
+    let body = data;
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '') && ['.js', '.mjs', '.css', '.html', '.json', '.glb'].includes(ext)) {
+      body = gzipSync(data);
+      headers['Content-Encoding'] = 'gzip';
+      headers['Vary'] = 'Accept-Encoding';
+    }
+    headers['Content-Length'] = body.length;
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
   } catch (err) {
     res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('服务器出错：' + err.message);

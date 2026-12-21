@@ -153,19 +153,25 @@ function defaultScene(type = 'forest') {
 
 /* ==================== GLB 单例加载 & 骨骼套姿势 ==================== */
 let cachedGltfPromise = null;
-function loadBaseMannequin() {
+const loadProgressListeners = new Set();
+function loadBaseMannequin(onProgress) {
+  if (onProgress) loadProgressListeners.add(onProgress);
   if (!cachedGltfPromise) {
     cachedGltfPromise = new Promise((resolve) => {
       new GLTFLoader().load(
         MODEL_URL,
-        (gltf) => resolve(gltf.scene),
-        undefined,
-        () => resolve(null)
+        (gltf) => { loadProgressListeners.forEach((fn) => fn(1)); resolve(gltf.scene); },
+        (ev) => {
+          if (ev && ev.total) loadProgressListeners.forEach((fn) => fn(ev.loaded / ev.total));
+        },
+        () => { cachedGltfPromise = null; resolve(null); }
       );
     });
   }
   return cachedGltfPromise;
 }
+/* 空闲预加载：进画布就先把 733KB 模型拉进缓存，打开导演台不再干等 */
+function preloadMannequin() { loadBaseMannequin(); }
 
 function getBones(root) {
   const map = new Map();
@@ -584,7 +590,8 @@ export function open(node, opts = {}) {
   const camViewBtn = el('button', 'on', '机位视角');
   segMid.append(dirViewBtn, camViewBtn);
   const mobViewBtn = el('button', 'ds-btn soft ds-mob-only', '机位视角');
-  const themeBtn = el('button', 'ds-icon-btn', document.documentElement.getAttribute('data-theme') === 'dark' ? '☀' : '☾');
+  const themeBtn = el('button', 'ds-icon-btn', document.documentElement.getAttribute('data-theme') === 'warm-night' ? '☀' : '☾');
+  themeBtn.title = '切换主题：黑白经典 / 暖纸 / 暖夜护眼';
   const saveBtnTop = el('button', 'ds-btn ds-desk-only', '保存');
   const pngBtnTop = el('button', 'ds-btn teal ds-desk-only', '导出构图图');
   const vidBtnTop = el('button', 'ds-btn purple ds-desk-only', '导出参考视频');
@@ -725,7 +732,7 @@ export function open(node, opts = {}) {
     if (gridHelper) threeScene.remove(gridHelper);
     if (envGroup) threeScene.remove(envGroup);
     const meta = SCENES[scene.type] || SCENES.forest;
-    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const isDark = document.documentElement.getAttribute('data-theme') === 'warm-night';
     const bgHex = isDark ? meta.bgDark : meta.bg;
     threeScene.background = new THREE.Color(bgHex);
     threeScene.fog = meta.fog > 0 ? new THREE.FogExp2(bgHex, meta.fog) : null;
@@ -1015,6 +1022,25 @@ export function open(node, opts = {}) {
       topRow.append(addP, addCrowd, addBigCrowd, delP);
       inspBody.appendChild(topRow);
 
+      /* 通用白模预设入口（B7）：5 个绑骨白模各约 8.6MB，超仓库资产红线且为 Mixamo 骨骼，
+         不内置进仓库；点预设走本地 GLB 导入，导入后自动归一化贴地可摆位运镜。
+         如实标注：导入白模为静态模型，UE 姿势库不作用于它；UE 人偶原文件不动。 */
+      inspBody.appendChild(el('div', 'ds-sec-lbl', '通用白模预设（本地导入 GLB）'));
+      const wmRow = el('div', 'ds-pills');
+      [['成年男', 'whitemodel-adult-male.glb'], ['成年女', 'whitemodel-adult-female.glb'],
+       ['小孩', 'whitemodel-child.glb'], ['老年男', 'whitemodel-elderly-male.glb'],
+       ['老年女', 'whitemodel-elderly-female.glb']].forEach(([label, file]) => {
+        const b = el('button', 'ds-pill', label + '白模');
+        b.title = '选择本地文件 ' + file + ' 导入（静态摆位，姿势库不作用于白模）';
+        b.onclick = () => {
+          statusText.textContent = `白模预设「${label}」：请选择本地 ${file} 导入（约 8.6MB，未内置仓库）；导入后自动贴地，可摆位/运镜/导出构图，UE 姿势库不作用于白模。`;
+          glbInput.click();
+        };
+        wmRow.appendChild(b);
+      });
+      inspBody.appendChild(wmRow);
+      inspBody.appendChild(el('div', 'ds-slider-note', '白模文件在 hunyuan-whitemodel 目录；减面压缩+骨骼重定向后才内置发布（待做）。'));
+
       const p = selPerson();
       if (p) {
         inspBody.appendChild(el('div', 'ds-sec-lbl', '8 档 UE 素体'));
@@ -1178,9 +1204,11 @@ export function open(node, opts = {}) {
   ftGrid.onclick = () => { showGrid = !showGrid; thirds.style.display = showGrid ? 'block' : 'none'; ftGrid.classList.toggle('on', showGrid); };
   ftLbl.onclick = () => { scene.showLabels = !scene.showLabels; ftLbl.classList.toggle('on', scene.showLabels); updateLabels(); };
   themeBtn.onclick = () => {
-    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    const order = ['classic', 'warm', 'warm-night'];
+    const cur = document.documentElement.getAttribute('data-theme');
+    const next = order[(order.indexOf(cur) + 1) % order.length];
     document.documentElement.setAttribute('data-theme', next);
-    themeBtn.textContent = next === 'dark' ? '☀' : '☾';
+    themeBtn.textContent = next === 'warm-night' ? '☀' : '☾';
     if (opts.onThemeToggle) opts.onThemeToggle(next);
     rebuildEnvironment();
   };
@@ -1388,7 +1416,15 @@ export function open(node, opts = {}) {
   lastFrameTs = performance.now();
   rafId = requestAnimationFrame(animate);
 
-  loadBaseMannequin().then((gltf) => {
+  let loadSettled = false;
+  const slowTimer = setTimeout(() => {
+    if (!loadSettled) loadingEl.textContent = '模型加载较慢，正在继续…（网络慢时稍等，场景已可先摆位）';
+  }, 8000);
+  loadBaseMannequin((ratio) => {
+    if (!loadSettled) loadingEl.textContent = '正在加载 UE 人偶 3D 模型 (733KB)… ' + Math.round(ratio * 100) + '%';
+  }).then((gltf) => {
+    loadSettled = true;
+    clearTimeout(slowTimer);
     baseGltf = gltf;
     loadingEl.style.display = 'none';
     if (gltf) {
@@ -1404,4 +1440,4 @@ export function open(node, opts = {}) {
   return { close };
 }
 
-window.DirectorStage = { open, focalToFov, fovToFocal, BODY_TYPES };
+window.DirectorStage = { open, preload: preloadMannequin, focalToFov, fovToFocal, BODY_TYPES };

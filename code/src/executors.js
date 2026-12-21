@@ -196,7 +196,8 @@ Muse / Gemini 执行后回填，绝不假装生成。
       video: '回填一段视频（优先 MP4/H.264），注明时长、分辨率与首尾帧对应关系',
       text: '回填中文文本正文',
       script: '回填结构化中文脚本（分段/分镜）',
-      audio: '回填一段音频文件，注明时长与用途'
+      audio: '回填一段音频文件，注明时长与用途',
+      compose: '按连入顺序用 FFmpeg 合成多段视频为一条成片（保留音轨），回填 MP4 并注明总时长与段序'
     };
     return map[nodeType] || '回填与节点类型相符的产物，并附说明';
   }
@@ -215,6 +216,11 @@ Muse / Gemini 执行后回填，绝不假装生成。
           内容: typeof i.value === 'string' && i.value.length > 500
           ? i.value.slice(0, 500) + '…（已截断，完整内容见画布节点）': i.value};
       }),
+      引用链: (task.inputs || []).map(function (i) {
+        return '←' + (i.role || '参考') + '·' + i.fromTitle +
+          (i.hasOutput ? '（上游已有成品）' : '（上游尚无成品）');
+      }),
+      重试变量: task.retryVariable || '（首次运行，非重试）',
       期望回填格式: expectedOutput(task.nodeType),
       自评估要求: '交付前自查：是否紧扣提示词、上游输入角色（首帧/尾帧/参考图/参考视频）' +
       '是否用对、画面是否干净无水印无多余文字；不合格先重做再回填，并说明偏差。',
