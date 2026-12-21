@@ -139,6 +139,7 @@
     camera:      svg('<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3"/>'),
     loader:      svg('<path d="M12 3a9 9 0 1 0 9 9"/>'),
     download:    svg('<path d="M12 4v11M6.5 10.5L12 16l5.5-5.5"/><path d="M4 20h16"/>'),
+    star:        svg('<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"/>'),
     leaf:        svg('<path d="M5 19C5 10 12 4 20 4c0 8-5 15-13 15"/><path d="M5 19c3-6 7-9 11-11"/>')
   };
   function icon(n) { return '<span data-icon="' + n + '">' + (ICONS[n] || '') + '</span>'; }
@@ -263,6 +264,7 @@
       prompts: PRESET_PROMPTS.slice(),
       lessons: DEFAULT_LESSONS.slice(),
       tasks: [],
+      pickerPrefs: { favs: { style: [], color: [], comp: [], prompt: [] }, recents: { style: [], color: [], comp: [], prompt: [] } },
       theme: 'classic'
     };
   }
@@ -292,6 +294,7 @@
           s.prompts = s.prompts || PRESET_PROMPTS.slice();
           s.lessons = s.lessons || DEFAULT_LESSONS.slice();
           s.tasks = s.tasks || [];
+          s.pickerPrefs = s.pickerPrefs || { favs: {}, recents: {} };
           s.theme = resolveTheme(); // 主题只认新键手动选择；旧 theme 字段不冒充用户选择
           return s;
         }
@@ -620,6 +623,20 @@
     if ($('zoomLabel')) $('zoomLabel').textContent = pct;
     if ($('zoomPillMobile')) $('zoomPillMobile').textContent = pct;
     if (typeof positionGenPanel === 'function') positionGenPanel();
+    if (typeof updateReturnNodeBtn === 'function') updateReturnNodeBtn();
+  }
+  function updateReturnNodeBtn() {
+    var btn = $('returnNodeBtn'); if (!btn) return;
+    var nodes = ep().nodes;
+    if (!nodes.length || state.viewMode !== 'canvas') { btn.hidden = true; return; }
+    var r = vp.getBoundingClientRect();
+    if (r.width < 20) { btn.hidden = true; return; }
+    var anyVisible = nodes.some(function (n) {
+      var l = view.x + n.x * view.scale, t = view.y + (n.y - 28) * view.scale;
+      var rr = l + n.w * view.scale, bb = t + (n.h + 28) * view.scale;
+      return rr > 0 && bb > 0 && l < r.width && t < r.height;
+    });
+    btn.hidden = anyVisible;
   }
   function screenToWorld(cx, cy) {
     var r = vp.getBoundingClientRect();
@@ -712,7 +729,9 @@
         else {
           var ph = (n.config && n.config.ph) || (n.type === 'video' ? 'ph-vid' : 'ph-img');
           var pill = (n.config && n.config.pill) || (n.type === 'video' ? '16:9 · 视频' : '16:9 · 图片');
-          mediaHtml = '<div class="node-media-ph ' + ph + '"><span class="node-media-pill">' + esc(pill) + '</span>' + icon(sp.icon) + '</div>';
+          mediaHtml = '<div class="node-media-ph ' + ph + '"><span class="node-media-pill">' + esc(pill) + '</span>' + icon(sp.icon) +
+            (n.type === 'image' ? '<span class="node-try">尝试：<button type="button" class="node-try-btn" data-act="img2img">图生图</button><button type="button" class="node-try-btn" data-act="img-hd">图片高清</button></span>' : '') +
+            '</div>';
         }
         inner = '<div class="node-media">' + mediaHtml + '</div>' +
           (n.prompt ? '<div class="node-prompt" style="-webkit-line-clamp:2">' + esc(n.prompt) + '</div>' : '');
@@ -1206,6 +1225,7 @@
   /* ================= LibTV 第一批：节点下方锚定生成器 =================
      面板挂在 canvasWrap（画布变换层之外），屏幕尺寸恒定，只锚定节点位置。 */
   var genNodeId = null, genExpanded = false, genPop = null; // genPop: model|params|at|null
+  var canvasRefMode = null; // { nodeId } 画布参考选择模式
   function genCfg(n) {
     n.config = n.config || {};
     if (!n.config.gen) n.config.gen = {};
@@ -1216,6 +1236,7 @@
     if (!g.count) g.count = 1;
     if (!g.duration) g.duration = '5s';
     if (!g.refs) g.refs = [];
+    if (g.autoLink == null) g.autoLink = true;
     return g;
   }
   function genModel(n) {
@@ -1227,12 +1248,26 @@
     return n.type === 'video' ? (g.ratio + ' · ' + g.res + ' · ' + g.duration)
       : (g.ratio + ' · ' + g.res + ' · ' + g.count + '张');
   }
+  function autoLinkText(n) {
+    var g = genCfg(n);
+    if (!g.autoLink) return '';
+    var ups = incomingInputs(n.id).filter(function (i) {
+      return (i.fromType === 'text' || i.fromType === 'script') && typeof i.value === 'string' && i.value.trim();
+    });
+    if (!ups.length) return '';
+    return '【智能引用上游】' + ups.map(function (i) {
+      return '←' + i.role + '·' + i.fromTitle + '：' + i.value.trim().slice(0, 300);
+    }).join('；');
+  }
   function genFullPrompt(n) {
     var g = genCfg(n), parts = [];
     ['style', 'color', 'comp'].forEach(function (k) { if (g[k] && g[k].frag) parts.push(g[k].frag); });
     var base = (n.prompt || '').trim();
     var extra = parts.filter(function (f) { return base.indexOf(f) < 0; });
-    return base + (extra.length ? (base ? '。' : '') + extra.join('；') + '。' : '');
+    var out = base + (extra.length ? (base ? '。' : '') + extra.join('；') + '。' : '');
+    var al = autoLinkText(n);
+    if (al && out.indexOf(al) < 0) out = out + (out ? '\n' : '') + al;
+    return out;
   }
   function syncGenPanel(n) {
     if (n && (n.type === 'image' || n.type === 'video')) {
@@ -1241,6 +1276,7 @@
     } else if (genNodeId) closeGenPanel();
   }
   function closeGenPanel() {
+    if (canvasRefMode) exitCanvasRefMode(true);
     genNodeId = null; genExpanded = false; genPop = null;
     var p = $('genPanel'); if (p) { p.hidden = true; p.classList.remove('expanded'); }
     hidePlusMenu();
@@ -1295,6 +1331,7 @@
         '<button type="button" class="gen-tool" id="genUpload">' + icon('upload') + '<span>上传</span></button>' +
         '<button type="button" class="gen-tool" id="genCanvasRef">' + icon('image') + '<span>画布参考</span></button>' +
         '<button type="button" class="gen-tool" id="genPresetPrompt">' + icon('book') + '<span>预设提示词</span></button>' +
+        '<button type="button" class="gen-tool gen-autolink' + (g.autoLink ? ' on' : '') + '" id="genAutoLink" title="智能引用：自动把上游文本/脚本内容拼入提示词与任务单">' + icon('sparkles') + '<span>智能引用' + (g.autoLink ? '开' : '关') + '</span></button>' +
         (g.refs.length ? '<span class="gen-refs">' + g.refs.slice(-3).map(function (r) { return '<span class="gen-ref">@' + esc(r.title) + '</span>'; }).join('') + '</span>' : '') +
       '</div>' +
       '<div class="gen-prompt-wrap"><textarea id="genPrompt" class="gen-prompt" rows="' + (genExpanded ? 7 : 3) + '" ' +
@@ -1303,10 +1340,10 @@
       '<div class="gen-foot">' +
         '<button type="button" class="gen-model-btn" id="genModelBtn"><strong>' + esc(model.name) + '</strong><span>' + esc(model.desc) + '</span></button>' +
         '<button type="button" class="gen-param-btn" id="genParamBtn">' + esc(genParamText(n)) + '</button>' +
-        '<button type="button" class="gen-run" id="genRun" title="生成">' + icon('play') + '<span>生成</span></button>' +
+        '<button type="button" class="gen-run" id="genRun" ' + (canvasRefMode ? 'disabled title="画布参考选择中，无法生成"' : 'title="生成"') + '>' + icon('play') + '<span>生成</span></button>' +
       '</div>' +
       '<div id="genPop" class="gen-pop" hidden></div>' +
-      '<div class="gen-note">偏好模型写进任务单，实际执行走现有执行通道；偏好不可用时自动换可用模型并在自检说明。</div>';
+      '<div class="gen-note">' + (canvasRefMode ? '画布参考选择中，无法生成；点画布节点选为参考，选完点顶部「返回节点」。' : '偏好模型写进任务单，实际执行走现有执行通道；偏好不可用时自动换可用模型并在自检说明。') + '</div>';
     hydrateIcons(panel);
     panel.querySelectorAll('[data-gen-card]').forEach(function (b) {
       b.onclick = function () { openGenPicker(b.getAttribute('data-gen-card')); };
@@ -1316,11 +1353,12 @@
     };
     $('genExpand').onclick = function () { genExpanded = !genExpanded; renderGenPanel(); };
     $('genUpload').onclick = function () { uploadTargetNodeId = n.id; $('globalFileInput').click(); };
-    $('genCanvasRef').onclick = function () { openGenRefPicker(); };
+    $('genCanvasRef').onclick = function () { enterCanvasRefMode(n); };
+    $('genAutoLink').onclick = function () { g.autoLink = !g.autoLink; save(); renderGenPanel(); toast('智能引用已' + (g.autoLink ? '开启：上游文本/脚本自动拼入提示词' : '关闭')); };
     $('genPresetPrompt').onclick = function () { openGenPicker('prompt'); };
     $('genModelBtn').onclick = function () { toggleGenPop(genPop === 'model' ? null : 'model'); };
     $('genParamBtn').onclick = function () { toggleGenPop(genPop === 'params' ? null : 'params'); };
-    $('genRun').onclick = function () { runNode(n.id); };
+    $('genRun').onclick = function () { if (canvasRefMode) return toast('画布参考选择中，无法生成'); runNode(n.id); };
     var ta = $('genPrompt');
     ta.addEventListener('input', function () {
       n.prompt = ta.value; renderNodes(); save(); maybeShowAtMenu(ta);
@@ -1433,16 +1471,20 @@
       ? PRESET_PROMPTS.map(function (p) { return { id: p.id, cat: p.cat, name: p.title, desc: p.body, frag: p.body, c1: '#F59E0B', c2: '#78350F' }; })
       : GEN_PRESETS[kind].items;
     var title = isPrompt ? '预设提示词' : ('选择' + GEN_PRESETS[kind].label);
-    var cats = ['全部'].concat(items.map(function (i) { return i.cat; }).filter(function (c, i, a) { return a.indexOf(c) === i; }));
+    var cats = ['全部', '我的收藏', '最近使用'].concat(items.map(function (i) { return i.cat; }).filter(function (c, i, a) { return a.indexOf(c) === i; }));
     var cur = (!isPrompt && genCfg(n)[kind]) ? genCfg(n)[kind].id : null;
     var picked = items.filter(function (i) { return i.id === cur; })[0] || items[0];
     var activeCat = '全部', query = '';
     mask.hidden = false;
     function draw() {
+      var favs = pickerFavList(kind), recents = pickerRecentList(kind);
       var list = items.filter(function (i) {
-        return (activeCat === '全部' || i.cat === activeCat) &&
-          (!query || i.name.indexOf(query) >= 0 || i.desc.indexOf(query) >= 0);
+        var inCat = activeCat === '全部' || i.cat === activeCat ||
+          (activeCat === '我的收藏' && favs.indexOf(i.id) >= 0) ||
+          (activeCat === '最近使用' && recents.indexOf(i.id) >= 0);
+        return inCat && (!query || i.name.indexOf(query) >= 0 || i.desc.indexOf(query) >= 0);
       });
+      if (activeCat === '最近使用') list.sort(function (a, b) { return recents.indexOf(a.id) - recents.indexOf(b.id); });
       mask.innerHTML =
         '<div class="gen-picker-card" role="dialog" aria-label="' + esc(title) + '">' +
           '<div class="gen-picker-head"><strong>' + esc(title) + '</strong>' +
@@ -1451,12 +1493,14 @@
             return '<button type="button" class="gen-picker-tab' + (c === activeCat ? ' active' : '') + '" data-cat="' + esc(c) + '">' + esc(c) + '</button>';
           }).join('') + '</div>' +
           '<div class="gen-picker-preview" style="background:linear-gradient(135deg,' + picked.c1 + ',' + picked.c2 + ')">' +
-            '<div class="gen-picker-preview-txt"><strong>' + esc(picked.name) + '</strong><span>' + esc(picked.desc) + '</span></div></div>' +
+            '<div class="gen-picker-preview-txt"><strong>' + esc(picked.name) + '</strong><span>' + esc(picked.desc) + '</span></div>' +
+            '<button type="button" class="gen-picker-star' + (favs.indexOf(picked.id) >= 0 ? ' on' : '') + '" data-fav="' + picked.id + '" title="收藏/取消收藏">' + icon('star') + '</button></div>' +
           '<div class="gen-picker-list">' + (list.length ? list.map(function (i) {
-            return '<button type="button" class="gen-picker-item' + (i.id === picked.id ? ' active' : '') + '" data-pick="' + i.id + '">' +
+            return '<div class="gen-picker-row"><button type="button" class="gen-picker-item' + (i.id === picked.id ? ' active' : '') + '" data-pick="' + i.id + '">' +
               '<span class="gen-picker-swatch" style="background:linear-gradient(135deg,' + i.c1 + ',' + i.c2 + ')"></span>' +
-              '<span class="gen-card-txt"><strong>' + esc(i.name) + '</strong><span>' + esc(i.desc) + '</span></span></button>';
-          }).join('') : '<div class="muted-sm" style="padding:12px">没有匹配的预设</div>') + '</div>' +
+              '<span class="gen-card-txt"><strong>' + esc(i.name) + '</strong><span>' + esc(i.desc) + '</span></span></button>' +
+              '<button type="button" class="gen-picker-star' + (favs.indexOf(i.id) >= 0 ? ' on' : '') + '" data-fav="' + i.id + '" title="收藏/取消收藏">' + icon('star') + '</button></div>';
+          }).join('') : '<div class="muted-sm" style="padding:12px">' + (activeCat === '我的收藏' ? '还没有收藏，点条目右侧星标收藏' : (activeCat === '最近使用' ? '还没有最近使用记录，选一次就会出现在这里' : '没有匹配的预设')) + '</div>') + '</div>' +
           '<div class="gen-picker-foot"><button type="button" class="btn btn-ghost" id="genPickerCancel">取消</button>' +
             '<button type="button" class="btn btn-brand" id="genPickerOk">确定</button></div>' +
         '</div>';
@@ -1468,8 +1512,18 @@
       mask.querySelectorAll('[data-pick]').forEach(function (b) {
         b.onclick = function () { picked = items.filter(function (i) { return i.id === b.getAttribute('data-pick'); })[0]; draw(); };
       });
+      mask.querySelectorAll('[data-fav]').forEach(function (b) {
+        b.onclick = function (ev) {
+          ev.stopPropagation();
+          var on = pickerToggleFav(kind, b.getAttribute('data-fav'));
+          toast(on ? '已收藏到「我的收藏」' : '已取消收藏');
+          draw();
+        };
+      });
+      hydrateIcons(mask);
       $('genPickerCancel').onclick = function () { mask.hidden = true; mask.innerHTML = ''; };
       $('genPickerOk').onclick = function () {
+        pickerTouchRecent(kind, picked.id);
         mask.hidden = true; mask.innerHTML = '';
         if (isPrompt) {
           n.prompt = ((n.prompt || '') + (n.prompt ? ' ' : '') + picked.frag).trim();
@@ -1484,29 +1538,67 @@
     draw();
     mask.onclick = function (e) { if (e.target === mask) { mask.hidden = true; mask.innerHTML = ''; } };
   }
-  function openGenRefPicker() {
-    var n = genNodeId ? nodeById(genNodeId) : null; if (!n) return;
-    var mask = $('genPicker'); if (!mask) return;
-    var items = genRefItems(n);
-    mask.hidden = false;
-    mask.innerHTML =
-      '<div class="gen-picker-card" role="dialog" aria-label="画布参考">' +
-        '<div class="gen-picker-head"><strong>画布参考 · 选择要引用的节点/素材</strong></div>' +
-        '<div class="gen-picker-list">' + (items.length ? items.map(function (i, idx) {
-          return '<button type="button" class="gen-picker-item" data-ref-idx="' + idx + '">' +
-            '<span class="gen-card-txt"><strong>@' + esc(i.title) + '</strong><span>' + esc(i.sub) + '</span></span></button>';
-        }).join('') : '<div class="muted-sm" style="padding:12px">画布上还没有其他节点/素材</div>') + '</div>' +
-        '<div class="gen-picker-foot"><button type="button" class="btn btn-ghost" id="genRefCancel">取消</button></div>' +
-      '</div>';
-    $('genRefCancel').onclick = function () { mask.hidden = true; mask.innerHTML = ''; };
-    mask.querySelectorAll('[data-ref-idx]').forEach(function (b) {
-      b.onclick = function () {
-        mask.hidden = true; mask.innerHTML = '';
-        insertGenRef(n, items[parseInt(b.getAttribute('data-ref-idx'), 10)], null);
-        renderGenPanel();
-      };
-    });
-    mask.onclick = function (e) { if (e.target === mask) { mask.hidden = true; mask.innerHTML = ''; } };
+  /* 选择器收藏/最近（持久化在 state.pickerPrefs） */
+  function pickerPrefs() {
+    if (!state.pickerPrefs) state.pickerPrefs = { favs: {}, recents: {} };
+    if (!state.pickerPrefs.favs) state.pickerPrefs.favs = {};
+    if (!state.pickerPrefs.recents) state.pickerPrefs.recents = {};
+    return state.pickerPrefs;
+  }
+  function pickerFavList(kind) { var f = pickerPrefs().favs; if (!f[kind]) f[kind] = []; return f[kind]; }
+  function pickerRecentList(kind) { var r = pickerPrefs().recents; if (!r[kind]) r[kind] = []; return r[kind]; }
+  function pickerToggleFav(kind, id) {
+    var list = pickerFavList(kind), i = list.indexOf(id);
+    if (i >= 0) list.splice(i, 1); else list.unshift(id);
+    save();
+    return i < 0;
+  }
+  function pickerTouchRecent(kind, id) {
+    var list = pickerRecentList(kind), i = list.indexOf(id);
+    if (i >= 0) list.splice(i, 1);
+    list.unshift(id);
+    if (list.length > 8) list.length = 8;
+    save();
+  }
+
+  /* 画布参考选择模式：顶部状态条 + 点画布节点选参考 + 生成禁用 */
+  function enterCanvasRefMode(n) {
+    canvasRefMode = { nodeId: n.id };
+    renderCanvasRefBar();
+    renderGenPanel();
+    toast('画布参考选择中：点画布上的节点选为参考');
+  }
+  function exitCanvasRefMode(silent) {
+    canvasRefMode = null;
+    var bar = $('canvasRefBar'); if (bar) { bar.hidden = true; bar.innerHTML = ''; }
+    if (!silent && genNodeId) renderGenPanel();
+  }
+  function renderCanvasRefBar() {
+    var bar = $('canvasRefBar'); if (!bar || !canvasRefMode) return;
+    var n = nodeById(canvasRefMode.nodeId);
+    var count = n ? genCfg(n).refs.length : 0;
+    bar.hidden = false;
+    bar.innerHTML = '<span class="canvas-ref-txt">从画布选择参考（点节点加入，已选 ' + count + '）· 生成已禁用</span>' +
+      '<button type="button" id="canvasRefBack">返回节点</button>' +
+      '<button type="button" id="canvasRefExit">退出</button>';
+    $('canvasRefBack').onclick = function () {
+      var target = nodeById(canvasRefMode.nodeId);
+      exitCanvasRefMode(true);
+      if (target) { selectedNodeId = target.id; selectedEdgeId = null; renderNodes(); renderEdges(); renderSelectionBar(); renderGenPanel(); }
+      toast('已返回节点，可继续生成');
+    };
+    $('canvasRefExit').onclick = function () { exitCanvasRefMode(); toast('已退出画布参考选择'); };
+  }
+  function canvasRefPick(nodeEl) {
+    if (!canvasRefMode) return false;
+    var target = nodeById(canvasRefMode.nodeId);
+    var pickedId = nodeEl.getAttribute('data-node-id');
+    if (!target || pickedId === target.id) { toast('不能引用自己，点其他节点'); return true; }
+    var picked = nodeById(pickedId); if (!picked) return true;
+    insertGenRef(target, { kind: 'node', id: picked.id, title: picked.title }, null);
+    renderCanvasRefBar();
+    renderGenPanel();
+    return true;
   }
   /* 节点左右 + 手柄：引用生成上/下游节点 */
   function hidePlusMenu() { var m = $('plusMenu'); if (m) { m.hidden = true; m.innerHTML = ''; } }
@@ -1544,6 +1636,321 @@
     });
   }
 
+
+
+  /* ================= LibTV 第二批：rea-video 参考视频拆解 =================
+     浏览器内抽帧 + 帧差切镜头（简化版场景检测）；反推提示词只给占位，需 Muse 看帧精修。
+     VIDEO.md 导出参考 rea-video 的分层思路（卡片/概览/时间线/逐镜），自写格式。 */
+  var breakdown = null; // { sourceNodeId, sourceName, src, duration, shots:[{start,end,thumb,prompt}] }
+  function fmtTime(t) {
+    t = Math.max(0, t || 0);
+    var m = Math.floor(t / 60), sec = t - m * 60;
+    return (m < 10 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec.toFixed(1);
+  }
+  function videoNodeSrc(n) {
+    if (!n) return null;
+    if (n.output && n.output.kind === 'video' && n.output.value) return n.output.value;
+    return n.outputVideo || null;
+  }
+  function openBreakdown(sourceNode) {
+    var mask = $('breakdownPanel'); if (!mask) return;
+    var vids = ep().nodes.filter(function (n) { return n.type === 'video' && videoNodeSrc(n); });
+    breakdown = { sourceNodeId: null, sourceName: '', src: null, duration: 0, shots: [] };
+    if (sourceNode && videoNodeSrc(sourceNode)) {
+      breakdown.sourceNodeId = sourceNode.id; breakdown.sourceName = sourceNode.title; breakdown.src = videoNodeSrc(sourceNode);
+    }
+    mask.hidden = false;
+    function draw(status) {
+      mask.innerHTML = '<div class="gen-picker-card breakdown-card" role="dialog" aria-label="视频拆解">' +
+        '<div class="gen-picker-head"><strong>视频拆解 · 参考视频逐镜头</strong>' +
+        '<button type="button" class="icon-btn" id="bdClose" title="关闭（Esc）">' + icon('x') + '</button></div>' +
+        '<div class="breakdown-note">浏览器内抽帧 + 帧差切镜头（简化版）。每镜反推提示词为占位，需 Muse 看帧精修，不假装已反推。</div>' +
+        '<div class="breakdown-src"><span>来源：</span>' +
+          (vids.length ? vids.map(function (n) {
+            return '<button type="button" class="gen-param-opt' + (breakdown.sourceNodeId === n.id ? ' active' : '') + '" data-bd-node="' + n.id + '">' + esc(n.title) + '</button>';
+          }).join('') : '<span class="muted-sm">画布上还没有带视频成品的视频节点</span>') +
+          '<button type="button" class="gen-param-opt" id="bdUpload">上传视频</button></div>' +
+        '<div class="breakdown-status" id="bdStatus">' + esc(status || (breakdown.src ? '已选「' + breakdown.sourceName + '」，点开始拆解' : '先选一个视频节点或上传视频')) + '</div>' +
+        '<div class="breakdown-list" id="bdList">' + (breakdown.shots.length ? breakdown.shots.map(function (sh, idx) {
+          return '<div class="breakdown-shot"><img src="' + sh.thumb + '" alt="镜' + (idx + 1) + '首帧">' +
+            '<div class="breakdown-shot-txt"><strong>镜 ' + (idx + 1) + ' · ' + fmtTime(sh.start) + '–' + fmtTime(sh.end) + '（' + (sh.end - sh.start).toFixed(1) + 's）</strong>' +
+            '<textarea class="breakdown-prompt" data-bd-prompt="' + idx + '" rows="2">' + esc(sh.prompt) + '</textarea></div></div>';
+        }).join('') : '') + '</div>' +
+        '<div class="gen-picker-foot">' +
+          '<button type="button" class="btn btn-ghost" id="bdExport" ' + (breakdown.shots.length ? '' : 'disabled') + '>导出 VIDEO.md</button>' +
+          '<button type="button" class="btn btn-ghost" id="bdLayout" ' + (breakdown.shots.length ? '' : 'disabled') + '>铺到画布</button>' +
+          '<button type="button" class="btn btn-brand" id="bdAnalyze" ' + (breakdown.src ? '' : 'disabled') + '>开始拆解</button></div></div>';
+      hydrateIcons(mask);
+      $('bdClose').onclick = function () { mask.hidden = true; mask.innerHTML = ''; };
+      $('bdUpload').onclick = function () { $('breakdownFileInput').click(); };
+      mask.querySelectorAll('[data-bd-node]').forEach(function (b) {
+        b.onclick = function () {
+          var n = nodeById(b.getAttribute('data-bd-node'));
+          breakdown.sourceNodeId = n.id; breakdown.sourceName = n.title; breakdown.src = videoNodeSrc(n); breakdown.shots = [];
+          draw();
+        };
+      });
+      mask.querySelectorAll('[data-bd-prompt]').forEach(function (ta) {
+        ta.oninput = function () { breakdown.shots[parseInt(ta.getAttribute('data-bd-prompt'), 10)].prompt = ta.value; };
+      });
+      $('bdAnalyze').onclick = function () {
+        draw('拆解中：抽帧切镜头…');
+        analyzeBreakdown(function (err) {
+          if (err) draw('拆解失败：' + err);
+          else draw('拆解完成：共 ' + breakdown.shots.length + ' 镜（时长 ' + breakdown.duration.toFixed(1) + 's）。确认后铺到画布或导出 VIDEO.md');
+        });
+      };
+      $('bdLayout').onclick = function () { layoutBreakdownToCanvas(); mask.hidden = true; mask.innerHTML = ''; };
+      $('bdExport').onclick = function () { exportVideoMd(); };
+    }
+    draw();
+    mask.onclick = function (e) { if (e.target === mask) { mask.hidden = true; mask.innerHTML = ''; } };
+    breakdown._draw = draw;
+  }
+  function analyzeBreakdown(cb) {
+    var v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    var done = false;
+    function fail(msg) { if (!done) { done = true; cb(msg); } }
+    v.onerror = function () { fail('视频加载失败（格式或跨域）'); };
+    v.onloadedmetadata = function () {
+      var duration = v.duration;
+      if (!duration || !isFinite(duration)) return fail('读不到视频时长');
+      breakdown.duration = duration;
+      var step = Math.max(0.4, duration / 90);
+      var times = [];
+      for (var t = 0; t < duration; t += step) times.push(Math.min(t, Math.max(0, duration - 0.05)));
+      var small = document.createElement('canvas'); small.width = 64; small.height = 36;
+      var sctx = small.getContext('2d', { willReadFrequently: true });
+      var thumbC = document.createElement('canvas');
+      var samples = [], prev = null, idx = 0;
+      function seekNext() {
+        if (idx >= times.length) return finish();
+        var target = times[idx];
+        var onSeeked = function () {
+          v.removeEventListener('seeked', onSeeked);
+          try {
+            sctx.drawImage(v, 0, 0, 64, 36);
+            var data = sctx.getImageData(0, 0, 64, 36).data;
+            var diff = 0;
+            if (prev) {
+              var sum = 0, count = 0;
+              for (var i = 0; i < data.length; i += 16) { sum += Math.abs(data[i] - prev[i]) + Math.abs(data[i + 1] - prev[i + 1]) + Math.abs(data[i + 2] - prev[i + 2]); count += 3; }
+              diff = count ? sum / count : 0;
+            }
+            prev = data;
+            var tw = 256, th = Math.max(1, Math.round(256 * (v.videoHeight || 9) / (v.videoWidth || 16)));
+            thumbC.width = tw; thumbC.height = th;
+            thumbC.getContext('2d').drawImage(v, 0, 0, tw, th);
+            samples.push({ t: target, diff: diff, thumb: thumbC.toDataURL('image/jpeg', 0.62) });
+          } catch (e) { return fail('抽帧失败（跨域视频无法读像素）'); }
+          idx++; seekNext();
+        };
+        v.addEventListener('seeked', onSeeked);
+        try { v.currentTime = target; } catch (e) { v.removeEventListener('seeked', onSeeked); fail('定位帧失败'); }
+      }
+      function finish() {
+        if (done) return; done = true;
+        var cuts = [0], lastCut = 0;
+        samples.forEach(function (sm) {
+          if (sm.t > 0 && sm.diff > 30 && sm.t - lastCut >= 1.0) { cuts.push(sm.t); lastCut = sm.t; }
+        });
+        if (cuts.length === 1 && duration > 8) {
+          var nSeg = Math.ceil(duration / 4);
+          cuts = [];
+          for (var k = 0; k < nSeg; k++) cuts.push(k * duration / nSeg);
+        }
+        breakdown.shots = cuts.map(function (start, i) {
+          var end = i + 1 < cuts.length ? cuts[i + 1] : duration;
+          var sm = samples.filter(function (x) { return x.t >= start - 0.01; })[0] || samples[samples.length - 1];
+          return { start: start, end: end, thumb: sm ? sm.thumb : '',
+            prompt: '【反推提示词占位 · 需 Muse 看帧精修】镜' + (i + 1) + ' ' + fmtTime(start) + '–' + fmtTime(end) + '：主体/场景/景别/运镜/光影待精修填写。' };
+        });
+        cb(null);
+      }
+      seekNext();
+    };
+    v.src = breakdown.src;
+    setTimeout(function () { fail('拆解超时（视频过大或加载慢）'); }, 90000);
+  }
+  function layoutBreakdownToCanvas() {
+    if (!breakdown || !breakdown.shots.length) return;
+    pushHistory();
+    var exist = ep().nodes;
+    var baseX = exist.length ? Math.min.apply(null, exist.map(function (n) { return n.x; })) : 80;
+    var baseY = exist.length ? Math.max.apply(null, exist.map(function (n) { return n.y + n.h; })) + 100 : 120;
+    var srcNode = breakdown.sourceNodeId ? nodeById(breakdown.sourceNodeId) : null;
+    var prevVid = null;
+    breakdown.shots.forEach(function (sh, idx) {
+      var x = baseX + idx * 420;
+      var dur = (sh.end - sh.start).toFixed(1) + 's';
+      var imgN = makeNode('image', x, baseY, '拆解镜' + (idx + 1) + ' · 首帧',
+        sh.prompt, { badge: '拆解首帧', evalStatus: 'passed',
+          output: { kind: 'image', value: sh.thumb }, outputImage: sh.thumb,
+          config: { ph: 'ph-img', pill: fmtTime(sh.start) + ' 首帧' } });
+      var vidN = makeNode('video', x, baseY + 300, '拆解镜' + (idx + 1) + ' · 视频',
+        sh.prompt + '（原镜时长 ' + dur + '）', { badge: dur, config: { ph: 'ph-vid', pill: '拆解复刻 · ' + dur } });
+      ep().nodes.push(imgN, vidN);
+      ep().edges.push(makeEdge(imgN.id, 'out', vidN.id, 'in', '首帧', 'edge-image'));
+      if (prevVid) ep().edges.push(makeEdge(prevVid.id, 'out', imgN.id, 'in', '参考图', 'edge-cross'));
+      else if (srcNode) ep().edges.push(makeEdge(srcNode.id, 'out', imgN.id, 'in', '参考视频', 'edge-cross'));
+      prevVid = vidN;
+      selectedNodeId = vidN.id;
+    });
+    renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); fitAll(); save();
+    toast('已铺 ' + breakdown.shots.length + ' 镜拆解链（首帧图→视频，提示词占位需 Muse 精修）');
+  }
+  function exportVideoMd() {
+    if (!breakdown || !breakdown.shots.length) return;
+    var lines = [];
+    lines.push('---');
+    lines.push('title: ' + (breakdown.sourceName || '参考视频') + ' 拆解');
+    lines.push('duration: ' + breakdown.duration.toFixed(1) + 's');
+    lines.push('shots: ' + breakdown.shots.length);
+    lines.push('method: 浏览器抽帧+帧差切镜头（简化版，需人工/Muse 复核）');
+    lines.push('confidence: low');
+    lines.push('---');
+    lines.push('');
+    lines.push('# VIDEO.md · ' + (breakdown.sourceName || '参考视频'));
+    lines.push('');
+    lines.push('## 概览');
+    lines.push('- 来源：' + (breakdown.sourceName || '上传视频'));
+    lines.push('- 时长：' + breakdown.duration.toFixed(1) + 's，共 ' + breakdown.shots.length + ' 镜');
+    lines.push('- 复刻概要：按下方时间线逐镜复刻；每镜提示词为占位，需 Muse 看首帧精修后再生成。');
+    lines.push('- 不确定点：切点为帧差简化检测，可能漏切/多切；制作方式（实拍/AI/代码）未判定。');
+    lines.push('');
+    lines.push('## 时间线');
+    lines.push('');
+    lines.push('| 镜 | 起止 | 时长 | seen~ | remake |');
+    lines.push('|---|---|---|---|---|');
+    breakdown.shots.forEach(function (sh, i) {
+      lines.push('| ' + (i + 1) + ' | ' + fmtTime(sh.start) + '–' + fmtTime(sh.end) + ' | ' + (sh.end - sh.start).toFixed(1) + 's | 待看帧填写 | 首帧图生视频 |');
+    });
+    lines.push('');
+    lines.push('## 逐镜');
+    breakdown.shots.forEach(function (sh, i) {
+      lines.push('');
+      lines.push('### 镜 ' + (i + 1) + ' · ' + fmtTime(sh.start) + '–' + fmtTime(sh.end));
+      lines.push('- 首帧：画布「拆解镜' + (i + 1) + ' · 首帧」节点');
+      lines.push('- 提示词：' + sh.prompt);
+      lines.push('- flag：需 Muse 精修反推提示词并复核切点');
+    });
+    lines.push('');
+    var blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'VIDEO-' + safeFileName((breakdown.sourceName || '参考视频').replace(/\.[^.]+$/, '')) + '.md';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+    toast('已导出 VIDEO.md');
+  }
+
+  /* ================= LibTV 第二批：全部功能菜单（分组 + 禁用原因） ================= */
+  function dispatchNodeAction(node, action, label) {
+    var sheet = {
+      任务单版本: 1, 标准规范: 'docs/STANDARD.md', 动作: action, 动作说明: label,
+      项目: proj().name, 分集: ep().name, 节点ID: node.id, 节点类型: node.type, 节点标题: node.title,
+      提示词: node.prompt || '',
+      引用链: incomingInputs(node.id).map(function (i) { return '←' + i.role + '·' + i.fromTitle; }),
+      生成时间: new Date().toISOString(),
+      执行说明: '由 Muse 调用对应模型/FFmpeg 完成「' + label + '」并回填至当前画布；前端未假装出图/出片。'
+    };
+    var blob = new Blob([JSON.stringify(sheet, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '功能任务单-' + action + '-' + node.title + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+    state.tasks.unshift({ id: uid('t'), nodeId: node.id, title: node.title + ' · ' + label, status: 'queued', note: '已生成标准任务单交 Muse 执行', time: Date.now() });
+    renderSidebar(); save();
+    toast('已生成「' + label + '」任务单（由 Muse 执行后回填，未假装出图）');
+  }
+  function duplicateNode(n, dx, dy) {
+    pushHistory();
+    var c = JSON.parse(JSON.stringify(n));
+    c.id = uid('n'); c.x += (dx == null ? 36 : dx); c.y += (dy == null ? 36 : dy);
+    c.title += ' 副本';
+    ep().nodes.push(c); selectedNodeId = c.id; selectedEdgeId = null;
+    renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); save();
+    return c;
+  }
+  function deleteNode(n) {
+    pushHistory();
+    var e = ep();
+    e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; });
+    e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; });
+    selectedNodeId = null; closeEditPanel();
+    renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save();
+  }
+  function featureItems(n) {
+    var hasImg = !!(n && ((n.output && n.output.kind === 'image' && n.output.value) || n.outputImage));
+    var hasVid = !!(n && ((n.output && n.output.kind === 'video' && n.output.value) || n.outputVideo));
+    var isImg = n && n.type === 'image', isVid = n && n.type === 'video';
+    function item(id, label, ok, reason, fn) { return { id: id, label: label, ok: !!ok, reason: ok ? '' : reason, fn: fn }; }
+    return [
+      { group: '图片处理', items: [
+        item('img2img', '图生图', isImg, n ? '需要图片节点' : '需先选中节点', function () { dispatchNodeAction(n, 'img2img', '图生图'); }),
+        item('img-hd', '图片高清', isImg, n ? '需要图片节点' : '需先选中节点', function () { dispatchNodeAction(n, 'image-upscale', '图片高清'); }),
+        item('outpaint', '扩图', hasImg, '当前节点没有图片素材', function () { dispatchNodeAction(n, 'outpaint', '扩图'); }),
+        item('inpaint', '局部重绘', hasImg, '当前节点没有图片素材', function () { dispatchNodeAction(n, 'inpaint', '局部重绘'); }),
+        item('cutout', '抠图', hasImg, '当前节点没有图片素材', function () { dispatchNodeAction(n, 'cutout', '抠图'); }),
+        item('relight', '打光', hasImg, '当前节点没有图片素材', function () { dispatchNodeAction(n, 'relight', '打光'); }),
+        item('gen-video', '生成视频', isImg, n ? '需要图片节点作首帧' : '需先选中节点', function () {
+          var v = addNode('video', { x: n.x + n.w + 110, y: n.y, title: '视频 · ' + n.title, prompt: n.prompt || '' });
+          connect(n.id, 'out', v.id, 'in');
+          selectedNodeId = v.id; renderNodes(); renderEdges(); renderSelectionBar(); save();
+          toast('已新建视频节点并连首帧');
+        })
+      ] },
+      { group: '视频处理', items: [
+        item('vid-hd', '视频高清', isVid, n ? '需要视频节点' : '需先选中节点', function () { dispatchNodeAction(n, 'video-upscale', '视频高清'); }),
+        item('vid-extend', '视频延长', hasVid, '当前节点没有视频素材', function () { dispatchNodeAction(n, 'video-extend', '视频延长'); }),
+        item('vid-breakdown', '视频拆解（rea-video）', isVid, n ? '需要视频节点' : '需先选中节点', function () { openBreakdown(n); }),
+        item('first-frame', '提首帧', hasVid, '当前节点没有视频素材', function () { extractEdgeFrame(n, 'first'); }),
+        item('last-frame', '提尾帧', hasVid, '当前节点没有视频素材', function () { extractEdgeFrame(n, 'last'); }),
+        item('tail-next', '尾帧接下一镜', isVid, n ? '需要视频节点' : '需先选中节点', function () { tailToNextShot(n); }),
+        item('voice', '配音', !!n, '需先选中节点', function () { dispatchNodeAction(n, 'voiceover', '配音'); }),
+        item('sfx', '音效', !!n, '需先选中节点', function () { dispatchNodeAction(n, 'sfx', '音效'); }),
+        item('bgm', '配乐', !!n, '需先选中节点', function () { dispatchNodeAction(n, 'bgm', '配乐'); })
+      ] },
+      { group: '其他', items: [
+        item('save-asset', '保存到资产库', !!n, '需先选中节点', function () {
+          proj().assets.unshift({ id: uid('a'), kind: hasVid ? 'video' : 'image', isTail: false, name: n.title, from: ep().name, epName: ep().name, ph: hasVid ? 'ph-vid' : 'ph-img', value: (n.output && n.output.value) || n.outputVideo || n.outputImage || null, createdAt: Date.now() });
+          renderWorkspace(); save(); toast('已保存到项目共享素材库');
+        }),
+        item('download', '下载成品', !!(hasImg || hasVid), '当前节点没有成品可下载', function () { downloadNodeOutput(n); }),
+        item('duplicate', '创建副本 Ctrl+D', !!n, '需先选中节点', function () { duplicateNode(n); }),
+        item('delete', '删除 Delete', !!n, '需先选中节点', function () { deleteNode(n); })
+      ] }
+    ];
+  }
+  function openFeatureMenu() {
+    var menu = $('featureMenu'); if (!menu) return;
+    var n = selectedNodeId ? nodeById(selectedNodeId) : null;
+    var groups = featureItems(n);
+    menu.hidden = false;
+    menu.innerHTML = '<div class="feature-head"><strong>全部功能</strong><span>' + (n ? esc(n.title) : '未选中节点') + '</span>' +
+      '<button type="button" class="icon-btn" id="featureClose" title="关闭（Esc）">' + icon('x') + '</button></div>' +
+      groups.map(function (g) {
+        return '<div class="feature-group"><div class="feature-group-title">' + g.group + '</div>' +
+          g.items.map(function (it) {
+            return '<button type="button" class="feature-item' + (it.ok ? '' : ' disabled') + '" data-feature="' + it.id + '"' + (it.ok ? '' : ' disabled') + '>' +
+              '<span>' + esc(it.label) + '</span>' + (it.ok ? '' : '<small>' + esc(it.reason) + '</small>') + '</button>';
+          }).join('') + '</div>';
+      }).join('');
+    hydrateIcons(menu);
+    $('featureClose').onclick = function () { menu.hidden = true; };
+    menu.querySelectorAll('[data-feature]').forEach(function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-feature');
+        var found = null;
+        groups.forEach(function (g) { g.items.forEach(function (it) { if (it.id === id) found = it; }); });
+        menu.hidden = true;
+        if (found && found.ok && found.fn) found.fn();
+      };
+    });
+  }
+
   function renderSelectionBar() {
     var bar = $('selectionBar');
     var n = selectedNodeId ? nodeById(selectedNodeId) : null;
@@ -1567,6 +1974,8 @@
         '<button id="vaRepl">替换视频</button>' +
         '<button class="primary" id="vaNext">尾帧接下一镜</button>' +
         '<button id="vaDown">下载成品</button>' +
+        '<button id="vaBreak">拆解</button>' +
+        '<button id="vaAll">全部功能</button>' +
         '<button id="selEdit">编辑</button>' +
         '<button class="danger" id="selDel">删</button>';
       $('vaSave').onclick = function () {
@@ -1582,6 +1991,8 @@
       $('vaRepl').onclick = function () { uploadTargetNodeId = n.id; $('globalFileInput').click(); };
       $('vaNext').onclick = function () { tailToNextShot(n); };
       $('vaDown').onclick = function () { downloadNodeOutput(n); };
+      $('vaBreak').onclick = function () { openBreakdown(n); };
+      $('vaAll').onclick = function () { openFeatureMenu(); };
       $('selEdit').onclick = function () { openEditPanel(n.id); };
       $('selDel').onclick = function () { pushHistory(); var e = ep(); e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; }); e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; }); selectedNodeId = null; closeEditPanel(); renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save(); };
       return;
@@ -1589,11 +2000,13 @@
     bar.innerHTML = '<span class="selection-name">' + esc(n.title) + '</span>' +
       '<button class="primary" id="selEdit">' + (n.type === 'director' ? '打开导演台' : '编辑') + '</button>' +
       (n.type !== 'director' ? '<button id="selDown">下载成品</button>' : '') +
+      '<button id="selAll">全部功能</button>' +
       '<button id="selDup">复制</button>' +
       '<button class="danger" id="selDel">删除</button>';
     $('selEdit').onclick = function () { if (n.type === 'director') openDirectorForNode(n); else openEditPanel(n.id); };
     if ($('selDown')) $('selDown').onclick = function () { downloadNodeOutput(n); };
-    $('selDup').onclick = function () { pushHistory(); var c = JSON.parse(JSON.stringify(n)); c.id = uid('n'); c.x += 36; c.y += 36; c.title += ' 副本'; ep().nodes.push(c); selectedNodeId = c.id; renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); save(); };
+    $('selAll').onclick = function () { openFeatureMenu(); };
+    $('selDup').onclick = function () { duplicateNode(n); };
     $('selDel').onclick = function () { pushHistory(); var e = ep(); e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; }); e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; }); selectedNodeId = null; closeEditPanel(); renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save(); };
   }
 
@@ -1695,7 +2108,9 @@
       prompt: isGenNode ? genFullPrompt(n) : n.prompt, executor: n.executor, inputs: inputs, retryVariable: opts.retryVariable || '',
       preferredModel: isGenNode ? (genModel(n).name + '（' + genModel(n).desc + '）') : '',
       genParams: isGenNode ? genParamText(n) : '',
-      genRefs: isGenNode ? genCfg(n).refs.map(function (r) { return '@' + r.title; }) : [] };
+      genRefs: isGenNode ? genCfg(n).refs.map(function (r) { return '@' + r.title; }) : [],
+      autoLink: isGenNode ? !!genCfg(n).autoLink : false,
+      autoLinkText: isGenNode ? autoLinkText(n) : '' };
     var p = (window.Executors && window.Executors.run) ? window.Executors.run(task) : Promise.resolve({ status: 'queued', note: '已生成任务说明', outputs: { text: n.prompt } });
     p.then(function (res) {
       delete runningNodes[nodeId];
@@ -1882,12 +2297,78 @@
       }).join('');
   }
 
+
+  /* ================= LibTV 第二批：右键菜单 / 快捷键面板 ================= */
+  function hideCtxMenu() { var m = $('ctxMenu'); if (m) { m.hidden = true; m.innerHTML = ''; } }
+  function openCtxMenu(clientX, clientY, node) {
+    var menu = $('ctxMenu'); if (!menu) return;
+    var wrap = $('canvasWrap'), wr = wrap.getBoundingClientRect();
+    var items = node ? [
+      { label: '编辑', key: 'Enter', fn: function () { if (node.type === 'director') openDirectorForNode(node); else openEditPanel(node.id); } },
+      { label: '创建副本', key: 'Ctrl+D', fn: function () { duplicateNode(node); } },
+      { label: '全部功能', key: '', fn: function () { openFeatureMenu(); } },
+      { label: '下载成品', key: '', fn: function () { downloadNodeOutput(node); } },
+      { label: '删除', key: 'Delete', fn: function () { deleteNode(node); } }
+    ] : [
+      { label: '添加文本节点', key: '1', fn: function () { addNode('text'); } },
+      { label: '添加图片节点', key: '2', fn: function () { addNode('image'); } },
+      { label: '添加视频节点', key: '3', fn: function () { addNode('video'); } },
+      { label: '添加音频节点', key: '4', fn: function () { addNode('audio'); } },
+      { label: '视频拆解', key: '', fn: function () { openBreakdown(null); } },
+      { label: '适应全部节点', key: 'F', fn: function () { fitAll(); } },
+      { label: '快捷键面板', key: 'Shift+?', fn: function () { openShortcutPanel(); } }
+    ];
+    menu.hidden = false;
+    menu.innerHTML = items.map(function (it, idx) {
+      return '<button type="button" class="ctx-item" data-ctx="' + idx + '"><span>' + esc(it.label) + '</span>' +
+        (it.key ? '<kbd>' + esc(it.key) + '</kbd>' : '') + '</button>';
+    }).join('');
+    var mw = 210, mh = menu.offsetHeight || items.length * 38;
+    menu.style.left = clamp(clientX - wr.left, 8, Math.max(8, wr.width - mw - 8)) + 'px';
+    menu.style.top = clamp(clientY - wr.top, 8, Math.max(8, wr.height - mh - 8)) + 'px';
+    menu.querySelectorAll('[data-ctx]').forEach(function (b) {
+      b.onclick = function () { hideCtxMenu(); items[parseInt(b.getAttribute('data-ctx'), 10)].fn(); };
+    });
+  }
+  var SHORTCUTS = [
+    ['1 / 2 / 3 / 4', '添加文本 / 图片 / 视频 / 音频节点'],
+    ['F', '适应全部节点'],
+    ['Alt + 拖动节点', '复制节点并拖动副本'],
+    ['Ctrl/Cmd + D', '创建选中节点副本'],
+    ['Ctrl/Cmd + Z / Y', '撤销 / 重做'],
+    ['Delete / Backspace', '删除选中节点'],
+    ['Enter', '编辑选中节点'],
+    ['Esc', '关闭面板 / 取消选中 / 退出画布参考'],
+    ['滚轮 / Ctrl+滚轮 / 双指捏合', '缩放画布'],
+    ['拖动空白', '平移画布'],
+    ['Shift + ?', '打开本快捷键面板']
+  ];
+  function openShortcutPanel() {
+    var mask = $('shortcutPanel'); if (!mask) return;
+    mask.hidden = false;
+    mask.innerHTML = '<div class="gen-picker-card shortcut-card" role="dialog" aria-label="快捷键">' +
+      '<div class="gen-picker-head"><strong>快捷键</strong></div>' +
+      '<div class="shortcut-list">' + SHORTCUTS.map(function (r) {
+        return '<div class="shortcut-row"><kbd>' + esc(r[0]) + '</kbd><span>' + esc(r[1]) + '</span></div>';
+      }).join('') + '</div>' +
+      '<div class="gen-picker-foot"><button type="button" class="btn btn-brand" id="shortcutClose">关闭</button></div></div>';
+    $('shortcutClose').onclick = function () { mask.hidden = true; mask.innerHTML = ''; };
+    mask.onclick = function (e) { if (e.target === mask) { mask.hidden = true; mask.innerHTML = ''; } };
+  }
+
   /* ================= 指针与手势（Web + Mobile 触控） ================= */
   var drag = null, pointers = new Map(), pinchPrev = 0;
   vp.addEventListener('pointerdown', function (e) {
-    if (e.target.closest('#dock,#selectionBar,#editPanel,#moreMenu,#minimapWrap,#genPanel,#genPicker,#plusMenu')) return;
+    if (e.target.closest('#dock,#selectionBar,#editPanel,#moreMenu,#minimapWrap,#genPanel,#genPicker,#plusMenu,#featureMenu,#ctxMenu,#canvasRefBar,#returnNodeBtn,#breakdownPanel,#shortcutPanel')) return;
     $('moreMenu').hidden = true;
+    var fm = $('featureMenu'); if (fm) fm.hidden = true;
+    hideCtxMenu();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (canvasRefMode) {
+      var refNodeEl = e.target.closest('.node');
+      if (refNodeEl) { canvasRefPick(refNodeEl); return; }
+      return; // 选择模式中点空白不取消选中
+    }
 
     var plusEl = e.target.closest('[data-plus]');
     if (plusEl) {
@@ -1905,6 +2386,8 @@
       else if (act === 'director') openDirectorForNode(nd0);
       else if (act === 'tail') extractTailFrame(nd0);
       else if (act === 'tail-next') tailToNextShot(nd0);
+      else if (act === 'img2img') { selectedNodeId = nd0.id; renderNodes(); renderSelectionBar(); dispatchNodeAction(nd0, 'img2img', '图生图'); }
+      else if (act === 'img-hd') { selectedNodeId = nd0.id; renderNodes(); renderSelectionBar(); dispatchNodeAction(nd0, 'image-upscale', '图片高清'); }
       return;
     }
 
@@ -1930,6 +2413,7 @@
     var nodeEl = e.target.closest('.node');
     if (nodeEl && pointers.size === 1) {
       var n = nodeById(nodeEl.getAttribute('data-node-id'));
+      if (e.altKey && n) { n = duplicateNode(n, 0, 0); toast('Alt+拖动：已复制节点，拖动的是副本'); }
       selectedNodeId = n.id; selectedEdgeId = null;
       drag = { kind: 'node', node: n, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, moved: false };
       renderNodes(); renderEdges(); renderSelectionBar();
@@ -2003,6 +2487,14 @@
     zoomAt(clamp(factor, 0.8, 1.25), e.clientX, e.clientY);
   }, { passive: false });
   vp.addEventListener('pointercancel', function (e) { pointers.delete(e.pointerId); drag = null; pinchPrev = 0; vp.classList.remove('panning'); });
+  vp.addEventListener('contextmenu', function (e) {
+    e.preventDefault();
+    var nodeEl = e.target.closest('.node');
+    var node = nodeEl ? nodeById(nodeEl.getAttribute('data-node-id')) : null;
+    if (node) { selectedNodeId = node.id; selectedEdgeId = null; renderNodes(); renderEdges(); renderSelectionBar(); }
+    openCtxMenu(e.clientX, e.clientY, node);
+  });
+  $('returnNodeBtn').onclick = function () { fitAll(); toast('已返回节点'); };
 
   /* 小地图点击定位 */
   $('minimapWrap').addEventListener('pointerdown', function () { fitAll(); });
@@ -2128,6 +2620,9 @@
         var m = $('moreMenu'); m.hidden = !m.hidden;
         if (!m.hidden) {
           m.innerHTML =
+            '<button class="more-item" id="mmAll">' + icon('sparkles') + '<span>全部功能（当前节点）</span></button>' +
+            '<button class="more-item" id="mmBreak">' + icon('film') + '<span>视频拆解（rea-video）</span></button>' +
+            '<button class="more-item" id="mmKeys">' + icon('list') + '<span>快捷键 Shift+?</span></button>' +
             '<button class="more-item" id="mmDir">' + icon('cube') + '<span>添加导演台节点</span></button>' +
             '<button class="more-item" id="mmScr">' + icon('script') + '<span>添加脚本节点</span></button>' +
             '<button class="more-item" id="mmCmp">' + icon('film') + '<span>添加合成节点</span></button>' +
@@ -2141,6 +2636,9 @@
             '<button class="more-item" id="mmExport">' + icon('download') + '<span>导出项目备份</span></button>' +
             '<button class="more-item" id="mmImport">' + icon('upload') + '<span>导入项目备份</span></button>' +
             '<button class="more-item danger" id="mmReset">' + icon('trash') + '<span>重置为示例数据</span></button>';
+          $('mmAll').onclick = function () { m.hidden = true; openFeatureMenu(); };
+          $('mmBreak').onclick = function () { m.hidden = true; openBreakdown(selectedNodeId ? nodeById(selectedNodeId) : null); };
+          $('mmKeys').onclick = function () { m.hidden = true; openShortcutPanel(); };
           $('mmDir').onclick = function () { addNode('director'); m.hidden = true; };
           $('mmScr').onclick = function () { addNode('script'); m.hidden = true; };
           $('mmCmp').onclick = function () { addNode('compose'); m.hidden = true; };
@@ -2186,6 +2684,16 @@
     this.value = '';
   };
 
+  $('breakdownFileInput').onchange = function () {
+    var f = this.files && this.files[0]; this.value = '';
+    if (!f || !breakdown) return;
+    breakdown.sourceNodeId = null;
+    breakdown.sourceName = f.name;
+    breakdown.src = URL.createObjectURL(f);
+    breakdown.shots = [];
+    if (breakdown._draw) breakdown._draw('已选上传视频「' + f.name + '」（仅本次会话有效），点开始拆解');
+  };
+
   $('importProjectInput').onchange = function () {
     var f = this.files && this.files[0];
     if (f) importProjectBackup(f);
@@ -2197,13 +2705,43 @@
     if (e.key === 'Escape') {
       var gp = $('genPicker');
       if (gp && !gp.hidden) { gp.hidden = true; gp.innerHTML = ''; return; }
-      hidePlusMenu(); closeEditPanel(); $('moreMenu').hidden = true; closeNewProjectModal();
+      var sp = $('shortcutPanel');
+      if (sp && !sp.hidden) { sp.hidden = true; sp.innerHTML = ''; return; }
+      var bp = $('breakdownPanel');
+      if (bp && !bp.hidden) { bp.hidden = true; bp.innerHTML = ''; return; }
+      if (canvasRefMode) { exitCanvasRefMode(); toast('已退出画布参考选择'); return; }
+      hidePlusMenu(); hideCtxMenu();
+      var fm2 = $('featureMenu'); if (fm2) fm2.hidden = true;
+      closeEditPanel(); $('moreMenu').hidden = true; closeNewProjectModal();
       if (genNodeId) { selectedNodeId = null; closeGenPanel(); renderNodes(); renderSelectionBar(); }
       return;
     }
-    if (e.target.matches('input,textarea,select')) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+    if (e.target.matches('input,textarea,select') || e.target.isContentEditable) return;
+    var mod = e.ctrlKey || e.metaKey;
+    var key = e.key.toLowerCase();
+    if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (mod && key === 'y') { e.preventDefault(); redo(); return; }
+    if (state.viewMode !== 'canvas') return;
+    if (mod && key === 'd') {
+      e.preventDefault();
+      var dn = selectedNodeId ? nodeById(selectedNodeId) : null;
+      if (dn) { duplicateNode(dn); toast('已创建副本'); } else toast('先选中一个节点再按 Ctrl+D');
+      return;
+    }
+    if (mod || e.altKey) return;
+    if (e.key === '?') { e.preventDefault(); openShortcutPanel(); return; }
+    if (key === 'f') { fitAll(); return; }
+    var typeByKey = { '1': 'text', '2': 'image', '3': 'video', '4': 'audio' };
+    if (typeByKey[e.key]) { addNode(typeByKey[e.key]); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      var delN = selectedNodeId ? nodeById(selectedNodeId) : null;
+      if (delN) { e.preventDefault(); deleteNode(delN); toast('已删除节点'); }
+      return;
+    }
+    if (e.key === 'Enter') {
+      var en = selectedNodeId ? nodeById(selectedNodeId) : null;
+      if (en) { if (en.type === 'director') openDirectorForNode(en); else openEditPanel(en.id); }
+    }
   });
   window.addEventListener('resize', function () { applyTransform(); drawMinimap(); });
 

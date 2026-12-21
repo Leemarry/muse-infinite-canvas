@@ -213,6 +213,7 @@ Muse / Gemini 执行后回填，绝不假装生成。
       偏好模型: task.preferredModel || '（未指定）',
       生成参数: task.genParams || '（未指定）',
       引用素材: task.genRefs || [],
+      智能引用: task.autoLink ? ('开：' + (task.autoLinkText || '上游文本/脚本已拼入提示词')) : '关',
       模型说明: '偏好模型仅为用户偏好；该模型不可用时自动换可用模型生成，并在自检说明中写明实际使用的模型。',
       提示词: task.prompt || '',
       输入: (task.inputs || []).map(function (i) {
