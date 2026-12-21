@@ -346,7 +346,23 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); if (el) el.textContent = '已保存'; }
-      catch (e) { if (el) el.textContent = '空间已满'; toast('本地存储已满，请删除大文件素材'); }
+      catch (e) {
+        /* 配额兜底：剔除超大 dataURL 后重试，保住项目结构不丢；媒体本体需下载备份 */
+        try {
+          var slim = JSON.parse(JSON.stringify(state));
+          (function strip(o) {
+            if (!o || typeof o !== 'object') return;
+            Object.keys(o).forEach(function (k) {
+              var v = o[k];
+              if (typeof v === 'string' && v.indexOf('data:') === 0 && v.length > 300000) o[k] = '';
+              else strip(v);
+            });
+          })(slim);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+          if (el) el.textContent = '已保存（大媒体未入库）';
+          toast('本地存储已满：项目结构已保存，超大媒体未入库，请及时下载成品备份');
+        } catch (e2) { if (el) el.textContent = '空间已满'; toast('本地存储已满，请删除大文件素材'); }
+      }
     }, 220);
   }
   function pushHistory() {
@@ -687,7 +703,7 @@
     var pad = 64;
     var sx = (r.width - pad * 2) / Math.max(100, maxX - minX);
     var sy = (r.height - pad * 2) / Math.max(100, maxY - minY);
-    view.scale = clamp(Math.min(sx, sy), 0.35, 1.12);
+    view.scale = clamp(Math.min(sx, sy), 0.08, 1.12); // 大项目（36节点《梁祝》）需缩到35%以下才能全景装下
     view.x = r.width / 2 - ((minX + maxX) / 2) * view.scale;
     view.y = r.height / 2 - ((minY + maxY) / 2) * view.scale - 12;
     applyTransform(); drawMinimap();
@@ -696,7 +712,7 @@
     var r = vp.getBoundingClientRect();
     var px = cx != null ? cx : r.left + r.width / 2, py = cy != null ? cy : r.top + r.height / 2;
     var before = screenToWorld(px, py);
-    view.scale = clamp(view.scale * factor, 0.25, 2.5);
+    view.scale = clamp(view.scale * factor, 0.08, 2.5);
     view.x = px - r.left - before.x * view.scale;
     view.y = py - r.top - before.y * view.scale;
     scheduleTransform(true);
@@ -751,7 +767,7 @@
           ? '<div class="node-audio-box"><audio controls src="' + esc(n.output.value) + '"></audio></div>'
           : '<div class="node-prompt-box"><div class="node-prompt">' + esc(n.prompt || '点击编辑配音/音效提示词') + '</div></div>';
       } else if (n.type === 'compose') {
-        var segCount = incomingRefs.length;
+        var segCount = incomingRefs.filter(function (e) { return e.role === '选段'; }).length; // 音频等非选段边不算段数
         inner = '<div class="node-media">' +
           (n.output && n.output.kind === 'video' && n.output.value
             ? '<video preload="metadata" src="' + esc(n.output.value) + '" controls muted playsinline></video>'
@@ -876,10 +892,17 @@
     pushHistory();
     var fromN = nodeById(fromId);
     var toN = nodeById(toId);
+    /* 图片连视频：首帧槽空→首帧，首帧已占尾帧空→尾帧，都占→参考图（资产图引用） */
+    var imgRole = '首帧';
+    if (toN && toN.type === 'video') {
+      var inRoles = e.edges.filter(function (x) { return x.to === toId; }).map(function (x) { return x.role; });
+      if (inRoles.indexOf('首帧') >= 0 && inRoles.indexOf('尾帧') < 0) imgRole = '尾帧';
+      else if (inRoles.indexOf('首帧') >= 0) imgRole = '参考图';
+    } else if (toN && toN.type === 'image') imgRole = '参考图';
     var role = fromPort === 'out-video' ? '参考视频'
       : (toN && toN.type === 'compose' && fromN && (fromN.type === 'video' || fromN.type === 'upload') ? '选段'
       : (fromN && fromN.type === 'script' ? (toN && toN.type === 'video' ? '提示词' : '脚本')
-      : (fromN && (fromN.type === 'image' || fromN.type === 'upload') ? '首帧'
+      : (fromN && (fromN.type === 'image' || fromN.type === 'upload') ? imgRole
       : (fromN && fromN.type === 'director' ? '构图'
       : (fromN && fromN.type === 'video' ? '参考视频' : '提示词')))));
     e.edges.push(makeEdge(fromId, fromPort, toId, toPort, role, fromN && fromN.type === 'director' ? 'edge-director' : ''));
@@ -943,7 +966,7 @@
       }
     });
     if (n.type === 'compose') {
-      var segs = inputs.filter(function (i) { return i.hasOutput; }).length;
+      var segs = inputs.filter(function (i) { return i.role === '选段' && i.hasOutput; }).length;
       if (segs < 2) issues.push('合成节点可合成的视频段只有 ' + segs + ' 段（需至少 2 段有成品），将改为生成合成任务单');
     }
     return issues;
@@ -1064,10 +1087,14 @@
       };
       v.onseeked = function () {
         try {
+          /* JPEG+限宽：PNG 原尺寸帧图 dataURL 可达数 MB 且在节点/素材库多处重复存，
+             会撑爆 localStorage 导致后续所有保存失败（2026-12-21 链路核验实测） */
+          var vw = v.videoWidth || 1280, vh = v.videoHeight || 720;
+          var sc = Math.min(1, 960 / Math.max(vw, vh));
           var c = document.createElement('canvas');
-          c.width = v.videoWidth || 1280; c.height = v.videoHeight || 720;
+          c.width = Math.round(vw * sc); c.height = Math.round(vh * sc);
           c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-          finish(c.toDataURL('image/png'));
+          finish(c.toDataURL('image/jpeg', 0.85));
         } catch (err) { finish(node.outputImage || null); }
       };
       v.onerror = function () { finish(node.outputImage || null); };
@@ -1843,8 +1870,11 @@
     lines.push('title: ' + (breakdown.sourceName || '参考视频') + ' 拆解');
     lines.push('duration: ' + breakdown.duration.toFixed(1) + 's');
     lines.push('shots: ' + breakdown.shots.length);
-    lines.push('method: 浏览器抽帧+帧差切镜头（简化版，需人工/Muse 复核）');
+    lines.push('made_mix: 未判定（实拍/AI/代码占比待 Muse 看帧判定）');
+    lines.push('method: 浏览器抽帧+帧差切镜头（简化版，需人工/Muse 复核；完整拆片包走 rea-video decompose）');
     lines.push('confidence: low');
+    lines.push('readers: [agent, 人工]');
+    lines.push('source: ' + (breakdown.sourceName || '上传视频'));
     lines.push('---');
     lines.push('');
     lines.push('# VIDEO.md · ' + (breakdown.sourceName || '参考视频'));
@@ -1852,15 +1882,20 @@
     lines.push('## 概览');
     lines.push('- 来源：' + (breakdown.sourceName || '上传视频'));
     lines.push('- 时长：' + breakdown.duration.toFixed(1) + 's，共 ' + breakdown.shots.length + ' 镜');
+    lines.push('- 讲什么/叙事线：待 Muse 看帧填写');
     lines.push('- 复刻概要：按下方时间线逐镜复刻；每镜提示词为占位，需 Muse 看首帧精修后再生成。');
+    lines.push('- 要拿到的真实素材：待填写（角色/字形资产、场景、道具）');
     lines.push('- 不确定点：切点为帧差简化检测，可能漏切/多切；制作方式（实拍/AI/代码）未判定。');
+    lines.push('');
+    lines.push('## 地图');
+    lines.push('- 本文件 | 卡片+概览+时间线+逐镜（画布简化版）；完整包（video/timeline.md、cast.md、sound.md、rhythm.md、remake.md、shots/）由 rea-video decompose 生成');
     lines.push('');
     lines.push('## 时间线');
     lines.push('');
-    lines.push('| 镜 | 起止 | 时长 | seen~ | remake |');
-    lines.push('|---|---|---|---|---|');
+    lines.push('| 镜 | 起止 | 时长 | story | seen | act | camera | overlay | made~ | material~ | remake | flag |');
+    lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|');
     breakdown.shots.forEach(function (sh, i) {
-      lines.push('| ' + (i + 1) + ' | ' + fmtTime(sh.start) + '–' + fmtTime(sh.end) + ' | ' + (sh.end - sh.start).toFixed(1) + 's | 待看帧填写 | 首帧图生视频 |');
+      lines.push('| ' + (i + 1) + ' | ' + fmtTime(sh.start) + '–' + fmtTime(sh.end) + ' | ' + (sh.end - sh.start).toFixed(1) + 's | 待填 | 待看帧填写 | 待填 | 待填 | 待填 | 未判定 | 未判定 | 首帧图生视频 | 需 Muse 精修提示词并复核切点 |');
     });
     lines.push('');
     lines.push('## 逐镜');
