@@ -15,6 +15,7 @@ node server.mjs
 - **Figma 设计稿（UI 1:1 标准，Web/移动双页、浅深双主题、含 3D 导演台 8 档 UE 素体 & 视频工具栏）**：https://www.figma.com/design/V1KDV8BZ8ZKyFivzKzbtvj
 - **正式规范（面向未来 Muse 开发空间站，含视频超分/首尾帧规范 & CC0 免费 3D 资源站点）**：[`docs/STANDARD.md`](docs/STANDARD.md)
 - **独立版说明**：[`code/README.md`](code/README.md)
+- **空间文档夹（空间版优化做法/红线，改空间前必读）**：[`docs/空间/README.md`](docs/空间/README.md)
 - **双轨 AI 导演技能（开拍必读！）**：[`skills/video-director/SKILL.md`](skills/video-director/SKILL.md)
 - **失败经验与避坑账本（杜绝盲抽循环）**：[`skills/video-director/lessons-learned.md`](skills/video-director/lessons-learned.md)
 - **配套 3 个上游 GitHub 技能安装指南**：[`skills/video-director/INSTALL.md`](skills/video-director/INSTALL.md)
