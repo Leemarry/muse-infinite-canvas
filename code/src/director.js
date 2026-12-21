@@ -12,8 +12,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
-const MODEL_URL = new URL('../assets/models/ue-mannequin-retopology.glb', import.meta.url).href;
+/* 压缩版（meshopt+量化，167,504B）优先；原版 GLB 保留原样作回退，绝不删除/替换 */
+const MODEL_URL = new URL('../assets/models/ue-mannequin-optimized-v2.glb', import.meta.url).href;
+const MODEL_FALLBACK_URL = new URL('../assets/models/ue-mannequin-retopology.glb', import.meta.url).href;
+const MODEL_SIZES = { [MODEL_URL]: 167504, [MODEL_FALLBACK_URL]: 750464 };
 const CHEST_LOGO_MAT = 'SK_Mannequin_M_UE4Man_ChestLogo';
 const METERS_TO_INCHES = 1 / 0.0254;
 
@@ -157,40 +161,79 @@ let cachedGltfScene = null;
 let modelLoadState = { status: 'idle', progress: 0, loaded: 0, total: 0, error: '', startedAt: 0, finishedAt: 0 };
 const loadProgressListeners = new Set();
 function notifyModelProgress() { loadProgressListeners.forEach((fn) => { try { fn(modelLoadState); } catch (e) {} }); }
+async function fetchModelBuffer(url) {
+  const expected = MODEL_SIZES[url] || 0;
+  const report = (loaded, total) => {
+    const t = total || expected;
+    modelLoadState = Object.assign({}, modelLoadState, {
+      status: 'loading', loaded, total: t,
+      progress: t ? Math.min(0.99, loaded / t) : 0,
+    });
+    notifyModelProgress();
+  };
+  /* Cache Storage：二次打开直接读本地缓存，不再走网络 */
+  let cache = null;
+  try { if (window.caches) cache = await caches.open('muse-director-model-v1'); } catch (e) {}
+  if (cache) {
+    try {
+      const hit = await cache.match(url);
+      if (hit) { const buf = await hit.arrayBuffer(); report(buf.byteLength, buf.byteLength); return buf; }
+    } catch (e) {}
+  }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const total = Number(res.headers.get('content-length')) || 0;
+  let buf;
+  if (res.body && res.body.getReader) {
+    const reader = res.body.getReader();
+    const chunks = []; let loaded = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); loaded += value.byteLength;
+      report(loaded, total); /* 无 content-length 时用已知体积估算，KB 实时增长不停 0% */
+    }
+    buf = await new Response(new Blob(chunks)).arrayBuffer();
+  } else {
+    buf = await res.arrayBuffer(); report(buf.byteLength, total);
+  }
+  if (cache) { try { await cache.put(url, new Response(buf.slice(0), { headers: { 'Content-Type': 'model/gltf-binary' } })); } catch (e) {} }
+  return buf;
+}
+async function parseModel(url) {
+  const buf = await fetchModelBuffer(url);
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const gltf = await loader.parseAsync(buf, url.slice(0, url.lastIndexOf('/') + 1));
+  return gltf.scene;
+}
 function loadBaseMannequin(onProgress, forceRetry) {
   if (onProgress) loadProgressListeners.add(onProgress);
   if (cachedGltfScene) { modelLoadState = Object.assign({}, modelLoadState, { status: 'ready', progress: 1 }); notifyModelProgress(); return Promise.resolve(cachedGltfScene); }
   if (forceRetry) cachedGltfPromise = null;
   if (!cachedGltfPromise) {
-    modelLoadState = { status: 'loading', progress: 0, loaded: 0, total: 750464, error: '', startedAt: performance.now(), finishedAt: 0 };
+    modelLoadState = { status: 'loading', progress: 0, loaded: 0, total: MODEL_SIZES[MODEL_URL], error: '', startedAt: performance.now(), finishedAt: 0, source: 'optimized' };
     notifyModelProgress();
-    cachedGltfPromise = new Promise((resolve) => {
-      let settled = false;
-      const timeout = setTimeout(() => {
-        if (settled) return; settled = true; cachedGltfPromise = null;
-        modelLoadState = Object.assign({}, modelLoadState, { status: 'error', error: '加载超时（25 秒无完成）', finishedAt: performance.now() });
-        notifyModelProgress(); resolve(null);
-      }, 25000);
-      new GLTFLoader().load(
-        MODEL_URL,
-        (gltf) => {
-          if (settled) return; settled = true; clearTimeout(timeout);
-          cachedGltfScene = gltf.scene;
-          modelLoadState = Object.assign({}, modelLoadState, { status: 'ready', progress: 1, loaded: modelLoadState.total, finishedAt: performance.now() });
-          notifyModelProgress(); resolve(gltf.scene);
-        },
-        (ev) => {
-          if (ev && ev.total) {
-            modelLoadState = Object.assign({}, modelLoadState, { status: 'loading', progress: ev.loaded / ev.total, loaded: ev.loaded, total: ev.total });
-            notifyModelProgress();
-          }
-        },
-        (err) => {
-          if (settled) return; settled = true; clearTimeout(timeout); cachedGltfPromise = null;
-          modelLoadState = Object.assign({}, modelLoadState, { status: 'error', error: (err && err.message) || '网络或文件读取失败', finishedAt: performance.now() });
-          notifyModelProgress(); resolve(null);
-        }
-      );
+    cachedGltfPromise = (async () => {
+      try {
+        return await Promise.race([
+          parseModel(MODEL_URL),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('压缩版加载超时')), 20000)),
+        ]);
+      } catch (err1) {
+        /* 压缩版失败自动回退原版 GLB */
+        modelLoadState = Object.assign({}, modelLoadState, { status: 'loading', loaded: 0, total: MODEL_SIZES[MODEL_FALLBACK_URL], source: 'original-fallback' });
+        notifyModelProgress();
+        return parseModel(MODEL_FALLBACK_URL);
+      }
+    })().then((scene) => {
+      cachedGltfScene = scene;
+      modelLoadState = Object.assign({}, modelLoadState, { status: 'ready', progress: 1, loaded: modelLoadState.total, finishedAt: performance.now() });
+      notifyModelProgress(); return scene;
+    }).catch((err) => {
+      cachedGltfPromise = null;
+      modelLoadState = Object.assign({}, modelLoadState, { status: 'error', error: (err && err.message) || '网络或文件读取失败', finishedAt: performance.now() });
+      notifyModelProgress(); return null;
     });
   }
   return cachedGltfPromise;
@@ -388,24 +431,50 @@ function makePropMesh(p) {
 
 function buildForestBackdrop() {
   const grp = new THREE.Group();
-  /* 蜿蜒泥土小路 */
   const pathMat = new THREE.MeshStandardMaterial({ color: 0x7A6648, roughness: 0.96 });
   const trail = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 48), pathMat);
   trail.rotation.x = -Math.PI / 2; trail.position.y = 0.012; trail.receiveShadow = true;
   grp.add(trail);
-  /* 两侧森林松树 + 灌木（避开中心小路，方便角色穿梭） */
+  /* 树木 InstancedMesh：16 棵树由约 62 个 Mesh 降为 5 个 draw call（去掉 2 棵贴相机轨道的，原版靠视锥剔除隐藏，实例化整组不剔除会糊屏） */
   const spots = [
     [-4.2, -9, 6.2, true], [4.5, -10, 6.8, true], [-6.8, -5, 7.2, true], [6.4, -4, 5.4, false],
     [-3.6, -2.5, 5.0, false], [3.9, -1.8, 6.5, true], [-7.5, 2, 7.5, true], [7.2, 2.5, 6.0, true],
-    [-4.0, 4.5, 5.8, true], [4.2, 5.8, 5.5, false], [-6.2, 9, 6.8, true], [5.8, 9.5, 6.4, true],
+    [-6.2, 9, 6.8, true], [5.8, 9.5, 6.4, true],
     [-9.5, -11, 7.8, true], [9.2, -8, 7.6, true], [-10, 5, 7.4, true], [10.2, 6, 7.0, true],
     [-2.5, -14, 7.5, true], [2.4, -14.5, 6.6, true],
   ];
-  spots.forEach(([x, z, h, pine]) => {
-    const t = makeTree(h, pine);
-    t.position.set(x, 0, z);
-    t.rotation.y = (x * 1.7 + z * 0.9);
-    grp.add(t);
+  const dummy = new THREE.Object3D();
+  const setInst = (mesh, i, x, y, z, ry, sx, sy, sz) => {
+    dummy.position.set(x, y, z); dummy.rotation.set(0, ry, 0); dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+  };
+  const trunks = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.14, 0.24, 1, 7),
+    new THREE.MeshStandardMaterial({ color: 0x5C4030, roughness: 0.9 }), spots.length);
+  const pineSpots = spots.filter((s) => s[3]);
+  const crownSpots = spots.filter((s) => !s[3]);
+  const coneLayers = [0x264B34, 0x2F5E3F, 0x3A704C].map((c) => new THREE.InstancedMesh(
+    new THREE.ConeGeometry(1, 1, 8),
+    new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }), pineSpots.length));
+  const crowns = new THREE.InstancedMesh(
+    new THREE.DodecahedronGeometry(1.3, 0),
+    new THREE.MeshStandardMaterial({ color: 0x3C6E47, roughness: 0.85 }), crownSpots.length);
+  spots.forEach(([x, z, h, pine], i) => {
+    const trunkH = h * (pine ? 0.34 : 0.44);
+    setInst(trunks, i, x, trunkH / 2, z, x * 1.7 + z * 0.9, 1, trunkH, 1);
+  });
+  pineSpots.forEach(([x, z, h], i) => {
+    const trunkH = h * 0.34, ry = x * 1.7 + z * 0.9;
+    coneLayers.forEach((mesh, l) => {
+      const r = 1.35 - l * 0.32, ch = h * (0.42 - l * 0.06);
+      setInst(mesh, i, x, trunkH + l * h * 0.22 + h * 0.14, z, ry, r, ch, r);
+    });
+  });
+  crownSpots.forEach(([x, z, h], i) => {
+    setInst(crowns, i, x, h * 0.44 + 1.1, z, x * 1.7 + z * 0.9, 1, 1, 1);
+  });
+  [trunks, crowns, ...coneLayers].forEach((m) => {
+    m.castShadow = true; m.receiveShadow = true; m.instanceMatrix.needsUpdate = true; grp.add(m);
   });
   return grp;
 }
@@ -765,9 +834,10 @@ export function open(node, opts = {}) {
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(isMobileStage ? 512 : 1024, isMobileStage ? 512 : 1024);
   sunLight.shadow.camera.near = 1;
-  sunLight.shadow.camera.far = 60;
-  sunLight.shadow.camera.left = -18; sunLight.shadow.camera.right = 18;
-  sunLight.shadow.camera.top = 18; sunLight.shadow.camera.bottom = -18;
+  sunLight.shadow.camera.far = isMobileStage ? 40 : 60;
+  const shadowRange = isMobileStage ? 12 : 18;
+  sunLight.shadow.camera.left = -shadowRange; sunLight.shadow.camera.right = shadowRange;
+  sunLight.shadow.camera.top = shadowRange; sunLight.shadow.camera.bottom = -shadowRange;
   threeScene.add(sunLight);
   const rimLight = new THREE.DirectionalLight(0x88CCFF, 0.55);
   rimLight.position.set(-10, 8, -10);
@@ -796,7 +866,7 @@ export function open(node, opts = {}) {
     groundMesh.receiveShadow = true;
     threeScene.add(groundMesh);
 
-    gridHelper = new THREE.GridHelper(60, 60, meta.grid, meta.grid);
+    gridHelper = new THREE.GridHelper(isMobileStage ? 40 : 60, isMobileStage ? 20 : 60, meta.grid, meta.grid);
     gridHelper.material.transparent = true;
     gridHelper.material.opacity = scene.type === 'studio' ? 0.5 : 0.22;
     gridHelper.position.y = 0.008;
@@ -1514,7 +1584,7 @@ export function open(node, opts = {}) {
     loadingEl.style.display = 'block';
     loadingRetry.hidden = true;
     const pct = Math.round((st.progress || 0) * 100);
-    const kb = st.loaded ? ' ' + Math.round(st.loaded / 1024) + '/' + Math.round((st.total || 750464) / 1024) + 'KB' : '';
+    const kb = ' 已下载 ' + Math.round((st.loaded || 0) / 1024) + '/' + Math.round((st.total || 167504) / 1024) + 'KB';
     loadingTxt.textContent = '正在加载 UE 人偶 ' + pct + '%' + kb + '（胶囊为占位，加载完自动替换）';
     loadingBar.style.width = pct + '%';
   }
