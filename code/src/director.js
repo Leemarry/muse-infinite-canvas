@@ -63,6 +63,66 @@ const BODY_TYPES = [
   { id: 'chibi',     label: '二头身',   scale: 0.56, limit: 58, bones: { [BONES.head]: [4, 4, 4], [BONES.neck]: [0.72, 0.76, 0.76], [BONES.pelvis]: [0.92, 1.22, 1.22], [BONES.spine]: [0.68, 1, 1], [BONES.spine1]: [1, 0.9, 0.9], [BONES.leftClavicle]: [1.24, 0.9, 0.9], [BONES.rightClavicle]: [1.24, 0.9, 0.9], [BONES.leftUpperArm]: [1.2, 1.3, 1.3], [BONES.rightUpperArm]: [1.2, 1.3, 1.3], [BONES.leftForearm]: [0.7, 1, 1], [BONES.rightForearm]: [0.7, 1, 1], [BONES.leftHand]: [1.45, 1, 1], [BONES.rightHand]: [1.45, 1, 1], [BONES.leftThigh]: [0.62, 0.8, 0.8], [BONES.rightThigh]: [0.62, 0.8, 0.8], [BONES.leftCalf]: [0.7, 0.9, 0.9], [BONES.rightCalf]: [0.7, 0.9, 0.9], [BONES.leftFoot]: [1.06, 0.82, 1.16], [BONES.rightFoot]: [1.06, 0.82, 1.16] } },
 ];
 const bodyTypeOf = (id) => BODY_TYPES.find((b) => b.id === id) || BODY_TYPES[0];
+/* 组合式素体：性别 × 体型 × 年龄 独立选择，骨骼缩放乘法叠加。
+   男性有胖子、女性有胖子、小孩同理——不再是 8 档单选。 */
+const _bt = (id) => BODY_TYPES.find((b) => b.id === id);
+const BODY_GENDERS = [
+  { id: 'male', label: '男性', bones: _bt('mannequin').bones },
+  { id: 'female', label: '女性', bones: _bt('female').bones },
+];
+const BODY_BUILDS = [
+  { id: 'standard', label: '标准', bones: {} },
+  { id: 'broad', label: '宽厚', bones: _bt('broad').bones },
+  { id: 'muscular', label: '健壮', bones: _bt('muscular').bones },
+  { id: 'slim', label: '纤细', bones: _bt('slim').bones },
+  /* 胖：偏腹部/大腿/手臂围度，区别于宽厚偏骨架 */
+  { id: 'fat', label: '胖', bones: { [BONES.pelvis]: [1.05, 1.28, 1.22], [BONES.spine]: [1.02, 1.3, 1.24], [BONES.spine1]: [1.02, 1.32, 1.24], [BONES.leftClavicle]: [1.04, 1, 1], [BONES.rightClavicle]: [1.04, 1, 1], [BONES.leftUpperArm]: [1, 1.22, 1.22], [BONES.rightUpperArm]: [1, 1.22, 1.22], [BONES.leftForearm]: [1, 1.14, 1.14], [BONES.rightForearm]: [1, 1.14, 1.14], [BONES.leftThigh]: [1.03, 1.24, 1.18], [BONES.rightThigh]: [1.03, 1.24, 1.18], [BONES.leftCalf]: [1, 1.12, 1.1], [BONES.rightCalf]: [1, 1.12, 1.1] } },
+];
+const BODY_AGES = [
+  { id: 'adult', label: '成年', scale: 1.0, limit: 90, bones: {} },
+  { id: 'teen', label: '少年', scale: _bt('teen').scale, limit: 90, bones: _bt('teen').bones },
+  { id: 'child', label: '儿童', scale: _bt('child').scale, limit: 72, bones: _bt('child').bones },
+  { id: 'chibi', label: '二头身', scale: _bt('chibi').scale, limit: 58, bones: _bt('chibi').bones },
+];
+const LEGACY_BODY_MAP = {
+  mannequin: { gender: 'male', build: 'standard', age: 'adult' },
+  female: { gender: 'female', build: 'standard', age: 'adult' },
+  broad: { gender: 'male', build: 'broad', age: 'adult' },
+  muscular: { gender: 'male', build: 'muscular', age: 'adult' },
+  slim: { gender: 'female', build: 'slim', age: 'adult' },
+  teen: { gender: 'male', build: 'standard', age: 'teen' },
+  child: { gender: 'male', build: 'standard', age: 'child' },
+  chibi: { gender: 'male', build: 'standard', age: 'chibi' },
+};
+function normalizePersonBody(p) {
+  const valid = (list, id) => list.some((x) => x.id === id);
+  if (!p.body || !valid(BODY_GENDERS, p.body.gender) || !valid(BODY_BUILDS, p.body.build) || !valid(BODY_AGES, p.body.age)) {
+    const parts = typeof p.bodyType === 'string' ? p.bodyType.split('-') : [];
+    if (parts.length === 3 && valid(BODY_GENDERS, parts[0]) && valid(BODY_BUILDS, parts[1]) && valid(BODY_AGES, parts[2])) {
+      p.body = { gender: parts[0], build: parts[1], age: parts[2] };
+    } else {
+      p.body = { ...(LEGACY_BODY_MAP[p.bodyType] || LEGACY_BODY_MAP.mannequin) };
+    }
+  }
+  p.bodyType = `${p.body.gender}-${p.body.build}-${p.body.age}`;
+  return p.body;
+}
+function composeBody(p) {
+  const body = normalizePersonBody(p);
+  const g = BODY_GENDERS.find((x) => x.id === body.gender);
+  const b = BODY_BUILDS.find((x) => x.id === body.build);
+  const a = BODY_AGES.find((x) => x.id === body.age);
+  const bones = {};
+  [g.bones, b.bones, a.bones].forEach((src) => {
+    Object.entries(src).forEach(([name, sc]) => {
+      const cur = bones[name] || [1, 1, 1];
+      bones[name] = [cur[0] * sc[0], cur[1] * sc[1], cur[2] * sc[2]];
+    });
+  });
+  const buildLbl = b.id === 'standard' ? '' : b.label;
+  const label = a.id === 'adult' ? `${buildLbl}${g.label}` : `${buildLbl}${g.label}${a.label}`;
+  return { key: p.bodyType, label, scale: a.scale, limit: a.limit, bones, gender: g, build: b, age: a };
+}
 
 const DEFAULT_ARM_POSE = {
   [BONES.leftUpperArm]: [0, rad(25), 0],
@@ -117,7 +177,7 @@ function defaultScene(type = 'forest') {
     showLabels: true,
     camera: { azimuth: 28, elevation: 14, distance: 8.5, focal: 35, shot: '全景', target: [0, 1.0, 0] },
     persons: [
-      { id: uid('p'), name: '角色1', bodyType: 'mannequin', x: 0, z: -3.2, rot: 0, scale: 1, pose: '走', color: CHAR_COLORS[0], visible: true }
+      { id: uid('p'), name: '角色1', bodyType: 'male-standard-adult', body: { gender: 'male', build: 'standard', age: 'adult' }, x: 0, z: -3.2, rot: 0, scale: 1, pose: '走', color: CHAR_COLORS[0], visible: true }
     ],
     props: [],
     keyframes: [],
@@ -300,8 +360,8 @@ function controlsForPose(poseName, animPhase, isPlaying) {
   return ctrl;
 }
 
-function applyRigPose(model, rest, bodyTypeId, controls) {
-  const bt = bodyTypeOf(bodyTypeId);
+function applyRigPose(model, rest, person, controls) {
+  const bt = person && person.bones ? person : composeBody(person || {});
   const lim = bt.limit;
   const armLim = controls._highArm ? 165 : lim;
   const a = (k) => rad(clamp(controls[k] || 0, -lim, lim));
@@ -647,7 +707,7 @@ function buildCameraPrompt(scene) {
   const first = scene.persons[0];
   const who = activeCount > 2
     ? `${activeCount} 名素体群演阵列`
-    : scene.persons.filter((p) => p.visible !== false).map((p) => `${p.name}(${bodyTypeOf(p.bodyType).label}·${normalizeLegacyPose(p.pose)})`).join('、') || '无人物';
+    : scene.persons.filter((p) => p.visible !== false).map((p) => `${p.name}(${composeBody(p).label}·${normalizeLegacyPose(p.pose)})`).join('、') || '无人物';
   return `${(SCENES[scene.type] || SCENES.forest).name}场景，${who}；${cam.shot || '全景'} ${Math.round(cam.focal)}mm（竖直 FOV ${focalToFov(cam.focal).toFixed(0)}°），距主体 ${cam.distance.toFixed(1)}m，运镜：${move}，时长 ${scene.duration} 秒（0–60s 可调）。严格参考导出的运镜视频生成。`;
 }
 
@@ -661,7 +721,7 @@ export function open(node, opts = {}) {
   scene.duration = clamp(Number(scene.duration) || 10, 1, 60);
   if (scene.showLabels == null) scene.showLabels = true;
   scene.persons.forEach((p) => {
-    if (!p.bodyType) p.bodyType = 'mannequin';
+    normalizePersonBody(p);
     p.pose = normalizeLegacyPose(p.pose);
     if (p.visible == null) p.visible = true;
   });
@@ -879,18 +939,13 @@ export function open(node, opts = {}) {
 
   function buildOrSyncPerson(p) {
     let entry = personEntries.get(p.id);
-    if (entry && entry.bodyType !== p.bodyType) {
-      threeScene.remove(entry.root);
-      entry.labelEl.remove();
-      personEntries.delete(p.id);
-      entry = null;
-    }
+    const combo = composeBody(p);
     if (!entry) {
       const root = new THREE.Group();
       root.userData = { id: p.id, kind: 'person' };
       const lbl = el('div', 'ds-name-pill', p.name);
       labelsLayer.appendChild(lbl);
-      const entryObj = { root, model: null, rest: null, materials: [], bodyType: p.bodyType, height: 1.9, labelEl: lbl };
+      const entryObj = { root, model: null, rest: null, materials: [], bodyType: combo.key, height: 1.9, labelEl: lbl };
 
       if (baseGltf) {
         const model = cloneSkinned(baseGltf);
@@ -924,7 +979,7 @@ export function open(node, opts = {}) {
       entry = entryObj;
     }
 
-    const bt = bodyTypeOf(p.bodyType);
+    const bt = combo; entry.bodyType = combo.key;
     entry.root.visible = p.visible !== false;
     entry.root.position.set(p.x, 0, p.z);
     entry.root.rotation.y = rad(p.rot || 0);
@@ -940,10 +995,10 @@ export function open(node, opts = {}) {
     });
     if (entry.model && entry.rest) {
       const isAnim = (p.pose === '走' || p.pose === '跑' || p.pose === '招手') && playing;
-      const poseKey = `${p.bodyType}|${p.pose}|${isAnim ? Math.floor(playTime * 30) : 's'}`;
+      const poseKey = `${combo.key}|${p.pose}|${isAnim ? Math.floor(playTime * 30) : 's'}`;
       if (entry.poseKey !== poseKey) {
         entry.poseKey = poseKey;
-        applyRigPose(entry.model, entry.rest, p.bodyType, controlsForPose(p.pose, playTime, playing));
+        applyRigPose(entry.model, entry.rest, combo, controlsForPose(p.pose, playTime, playing));
         if (!isAnim || entry.height === 1.9) {
           entry.height = alignGround(entry.root);
         }
@@ -1094,6 +1149,22 @@ export function open(node, opts = {}) {
     return box;
   }
 
+  /* 组合式素体选择器：性别 / 体型 / 年龄 三行独立胶囊 */
+  function appendBodyPicker(person) {
+    normalizePersonBody(person);
+    inspBody.appendChild(el('div', 'ds-sec-lbl', `素体组合：${composeBody(person).label}（性别×体型×年龄）`));
+    [['性别', BODY_GENDERS, 'gender'], ['体型', BODY_BUILDS, 'build'], ['年龄', BODY_AGES, 'age']].forEach(([lbl, list, key]) => {
+      const row = el('div', 'ds-pills');
+      row.appendChild(el('span', 'ds-slider-note', lbl));
+      list.forEach((opt) => {
+        const b = el('button', 'ds-pill' + (person.body[key] === opt.id ? ' on' : ''), opt.label);
+        b.dataset.bodyKey = key; b.dataset.bodyVal = opt.id;
+        b.onclick = () => { person.body[key] = opt.id; normalizePersonBody(person); syncObjects(); renderInspector(); };
+        row.appendChild(b);
+      });
+      inspBody.appendChild(row);
+    });
+  }
   function renderInspector() {
     Object.keys(tabBtns).forEach((k) => tabBtns[k].classList.toggle('on', k === activeTab));
     inspBody.innerHTML = '';
@@ -1111,23 +1182,14 @@ export function open(node, opts = {}) {
       inspBody.appendChild(makeSlider('机位距离', `${scene.camera.distance.toFixed(1)} m`, 1.4, 24, 0.1, scene.camera.distance, (v) => { scene.camera.distance = v; scene.camera.shot = '自定义'; applyCameraFromState(); return `${v.toFixed(1)} m`; }));
 
       const cp = selPerson();
-      if (cp) {
-        inspBody.appendChild(el('div', 'ds-sec-lbl', '素体（8 档真实 UE 骨骼缩放）'));
-        const br = el('div', 'ds-pills');
-        BODY_TYPES.forEach((bt) => {
-          const b = el('button', 'ds-pill' + (cp.bodyType === bt.id ? ' on' : ''), bt.label.replace('素体', ''));
-          b.onclick = () => { cp.bodyType = bt.id; syncObjects(); renderInspector(); };
-          br.appendChild(b);
-        });
-        inspBody.appendChild(br);
-      }
+      if (cp) appendBodyPicker(cp);
 
       inspBody.appendChild(el('div', 'ds-sec-lbl', `场景对象（${scene.persons.length + scene.props.length}）`));
       const listWrap = el('div'); listWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;max-height:175px;overflow-y:auto';
       scene.persons.slice(0, 12).concat(scene.props).forEach((o) => {
-        const isP = !!o.bodyType;
+        const isP = !!(o.bodyType || o.body);
         const item = el('div', 'ds-obj-item' + (o.id === selectedId ? ' on' : ''));
-        item.innerHTML = `<div><strong>${o.name || o.type}</strong><span>${isP ? bodyTypeOf(o.bodyType).label + ' · ' + o.pose : o.x.toFixed(1) + ', ' + o.z.toFixed(1)}</span></div>`;
+        item.innerHTML = `<div><strong>${o.name || o.type}</strong><span>${isP ? composeBody(o).label + ' · ' + o.pose : o.x.toFixed(1) + ', ' + o.z.toFixed(1)}</span></div>`;
         item.onclick = () => { selectedId = o.id; syncObjects(); renderInspector(); };
         listWrap.appendChild(item);
       });
@@ -1138,7 +1200,7 @@ export function open(node, opts = {}) {
       const addP = el('button', 'ds-btn soft', '+ 添加角色');
       addP.onclick = () => {
         const n = scene.persons.length + 1;
-        const p = { id: uid('p'), name: '角色' + n, bodyType: 'mannequin', x: (n % 5 - 2) * 1.1, z: Math.floor(n / 5) * 1.1, rot: 0, scale: 1, pose: '站', color: CHAR_COLORS[(n - 1) % CHAR_COLORS.length], visible: true };
+        const p = { id: uid('p'), name: '角色' + n, bodyType: 'male-standard-adult', body: { gender: 'male', build: 'standard', age: 'adult' }, x: (n % 5 - 2) * 1.1, z: Math.floor(n / 5) * 1.1, rot: 0, scale: 1, pose: '站', color: CHAR_COLORS[(n - 1) % CHAR_COLORS.length], visible: true };
         scene.persons.push(p); selectedId = p.id; syncAll();
       };
       const addCrowd = el('button', 'ds-btn teal', '+ 添加阵列 (3×3)');
@@ -1174,14 +1236,7 @@ export function open(node, opts = {}) {
 
       const p = selPerson();
       if (p) {
-        inspBody.appendChild(el('div', 'ds-sec-lbl', '8 档 UE 素体'));
-        const br = el('div', 'ds-pills');
-        BODY_TYPES.forEach((bt) => {
-          const b = el('button', 'ds-pill' + (p.bodyType === bt.id ? ' on' : ''), bt.label);
-          b.onclick = () => { p.bodyType = bt.id; syncObjects(); renderInspector(); };
-          br.appendChild(b);
-        });
-        inspBody.appendChild(br);
+        appendBodyPicker(p);
 
         inspBody.appendChild(el('div', 'ds-sec-lbl', '姿势（含行走/奔跑实时循环与武打）'));
         const pr = el('div', 'ds-pills');
@@ -1276,7 +1331,7 @@ export function open(node, opts = {}) {
         scene.persons.push({
           id: uid('p'),
           name: '角色' + (idx + 1),
-          bodyType: 'mannequin',
+          bodyType: 'male-standard-adult', body: { gender: 'male', build: 'standard', age: 'adult' },
           x: Number(x.toFixed(2)),
           z: Number(z.toFixed(2)),
           rot: 0, scale: 1, pose: '站',
@@ -1604,7 +1659,7 @@ export function open(node, opts = {}) {
         for (const ent of personEntries.values()) { threeScene.remove(ent.root); ent.labelEl.remove(); }
         personEntries.clear();
         syncObjects();
-        statusText.textContent = '✓ 已加载真实 UE 人偶 GLB（8档素体 / 实时行走 / 阵列 / 0–60s）';
+        statusText.textContent = '✓ 已加载真实 UE 人偶 GLB（组合素体 / 实时行走 / 阵列 / 0–60s）';
         requestRender();
       } else {
         showModelState(modelLoadState);
@@ -1617,4 +1672,4 @@ export function open(node, opts = {}) {
   return { close };
 }
 
-window.DirectorStage = { open, preload: preloadMannequin, modelState, focalToFov, fovToFocal, BODY_TYPES };
+window.DirectorStage = { open, preload: preloadMannequin, modelState, focalToFov, fovToFocal, BODY_TYPES, BODY_GENDERS, BODY_BUILDS, BODY_AGES, normalizePersonBody, composeBody };
