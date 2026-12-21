@@ -13,7 +13,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
-const MODEL_URL = './assets/models/ue-mannequin-retopology.glb';
+const MODEL_URL = new URL('../assets/models/ue-mannequin-retopology.glb', import.meta.url).href;
 const CHEST_LOGO_MAT = 'SK_Mannequin_M_UE4Man_ChestLogo';
 const METERS_TO_INCHES = 1 / 0.0254;
 
@@ -153,25 +153,52 @@ function defaultScene(type = 'forest') {
 
 /* ==================== GLB 单例加载 & 骨骼套姿势 ==================== */
 let cachedGltfPromise = null;
+let cachedGltfScene = null;
+let modelLoadState = { status: 'idle', progress: 0, loaded: 0, total: 0, error: '', startedAt: 0, finishedAt: 0 };
 const loadProgressListeners = new Set();
-function loadBaseMannequin(onProgress) {
+function notifyModelProgress() { loadProgressListeners.forEach((fn) => { try { fn(modelLoadState); } catch (e) {} }); }
+function loadBaseMannequin(onProgress, forceRetry) {
   if (onProgress) loadProgressListeners.add(onProgress);
+  if (cachedGltfScene) { modelLoadState = Object.assign({}, modelLoadState, { status: 'ready', progress: 1 }); notifyModelProgress(); return Promise.resolve(cachedGltfScene); }
+  if (forceRetry) cachedGltfPromise = null;
   if (!cachedGltfPromise) {
+    modelLoadState = { status: 'loading', progress: 0, loaded: 0, total: 750464, error: '', startedAt: performance.now(), finishedAt: 0 };
+    notifyModelProgress();
     cachedGltfPromise = new Promise((resolve) => {
+      let settled = false;
+      const timeout = setTimeout(() => {
+        if (settled) return; settled = true; cachedGltfPromise = null;
+        modelLoadState = Object.assign({}, modelLoadState, { status: 'error', error: '加载超时（25 秒无完成）', finishedAt: performance.now() });
+        notifyModelProgress(); resolve(null);
+      }, 25000);
       new GLTFLoader().load(
         MODEL_URL,
-        (gltf) => { loadProgressListeners.forEach((fn) => fn(1)); resolve(gltf.scene); },
-        (ev) => {
-          if (ev && ev.total) loadProgressListeners.forEach((fn) => fn(ev.loaded / ev.total));
+        (gltf) => {
+          if (settled) return; settled = true; clearTimeout(timeout);
+          cachedGltfScene = gltf.scene;
+          modelLoadState = Object.assign({}, modelLoadState, { status: 'ready', progress: 1, loaded: modelLoadState.total, finishedAt: performance.now() });
+          notifyModelProgress(); resolve(gltf.scene);
         },
-        () => { cachedGltfPromise = null; resolve(null); }
+        (ev) => {
+          if (ev && ev.total) {
+            modelLoadState = Object.assign({}, modelLoadState, { status: 'loading', progress: ev.loaded / ev.total, loaded: ev.loaded, total: ev.total });
+            notifyModelProgress();
+          }
+        },
+        (err) => {
+          if (settled) return; settled = true; clearTimeout(timeout); cachedGltfPromise = null;
+          modelLoadState = Object.assign({}, modelLoadState, { status: 'error', error: (err && err.message) || '网络或文件读取失败', finishedAt: performance.now() });
+          notifyModelProgress(); resolve(null);
+        }
       );
     });
   }
   return cachedGltfPromise;
 }
-/* 空闲预加载：进画布就先把 733KB 模型拉进缓存，打开导演台不再干等 */
-function preloadMannequin() { loadBaseMannequin(); }
+/* 模块一加载就预加载（不等空闲回调），打开导演台时多半已就绪 */
+function preloadMannequin() { return loadBaseMannequin(); }
+function modelState() { return Object.assign({}, modelLoadState, { url: MODEL_URL }); }
+preloadMannequin();
 
 function getBones(root) {
   const map = new Map();
@@ -424,7 +451,14 @@ const CSS = [
   '.ds-float-top button.on{background:#0891B2;color:#fff}',
   '.ds-float-bot{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700;background:rgba(20,22,28,.82);color:#F4F4F5;pointer-events:none;border:1px solid rgba(255,255,255,.12);z-index:4}',
   '.ds-float-bot.playing{background:#F97316;border-color:#FDBA74}',
-  '.ds-loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:10px;background:rgba(17,24,39,.88);color:#fff;font-size:12px;font-weight:700;z-index:5}',
+  '.ds-loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:12px 16px;border-radius:12px;background:rgba(17,24,39,.92);color:#fff;font-size:12.5px;font-weight:700;z-index:5;min-width:min(320px,86vw);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.35)}',
+  '.ds-loading-bar{height:6px;border-radius:99px;background:rgba(255,255,255,.22);margin-top:9px;overflow:hidden}',
+  '.ds-loading-bar i{display:block;height:100%;width:0;background:#2DD4BF;border-radius:99px;transition:width .18s ease}',
+  '.ds-loading-retry{margin-top:11px;min-height:44px;padding:0 20px;border-radius:10px;background:#0D9488;color:#fff;font-weight:800;font-size:13px}',
+  '.ds-loading-retry:active{transform:scale(.97)}',
+  '.ds-root button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}',
+  '.ds-root button:active{transform:scale(.97)}',
+  '@media (max-width:760px){.ds-btn,.ds-icon-btn,.ds-pill,.ds-float-top button,.ds-tabs button{min-height:44px}.ds-float-top{max-width:calc(100% - 16px);overflow-x:auto}.ds-float-top button{padding:0 11px;white-space:nowrap;flex:none}.ds-slider-box input[type=range]{height:36px}}',
   '.ds-tl{flex:none;background:var(--surface,#1C1C20);border:1px solid var(--border,#2C2C34);border-radius:14px;padding:9px 12px 10px}',
   '.ds-tl-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}',
   '.ds-play{width:32px;height:32px;border-radius:50%;border:none;background:#0891B2;color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none}',
@@ -604,7 +638,11 @@ export function open(node, opts = {}) {
   const labelsLayer = el('div', 'ds-labels');
   const safeFrame = el('div', 'ds-safe-frame');
   const thirds = el('div', 'ds-thirds');
-  const loadingEl = el('div', 'ds-loading', '正在加载 UE 人偶 3D 模型 (733KB)…');
+  const loadingEl = el('div', 'ds-loading');
+  loadingEl.innerHTML = '<div class="ds-loading-txt">正在加载 UE 人偶…</div><div class="ds-loading-bar"><i></i></div><button type="button" class="ds-loading-retry" hidden>重试加载人偶</button>';
+  const loadingTxt = loadingEl.querySelector('.ds-loading-txt');
+  const loadingBar = loadingEl.querySelector('.ds-loading-bar i');
+  const loadingRetry = loadingEl.querySelector('.ds-loading-retry');
 
   const floatTop = el('div', 'ds-float-top');
   const ftPerson = el('button', '', '+ 角色');
@@ -612,7 +650,8 @@ export function open(node, opts = {}) {
   const ftGlb = el('button', '', '导入GLB');
   const ftGrid = el('button', 'on', '九宫格');
   const ftLbl = el('button', scene.showLabels ? 'on' : '', '标签');
-  floatTop.append(ftPerson, ftCrowd, ftGlb, ftGrid, ftLbl);
+  const ftShadow = el('button', 'on', '阴影');
+  floatTop.append(ftPerson, ftCrowd, ftGlb, ftGrid, ftLbl, ftShadow);
   const floatBot = el('div', 'ds-float-bot', '');
   stage.append(labelsLayer, safeFrame, thirds, floatTop, floatBot, loadingEl);
   left.appendChild(stage);
@@ -691,10 +730,22 @@ export function open(node, opts = {}) {
   document.body.appendChild(root);
 
   /* ---------- Three.js 场景搭建 ---------- */
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const isMobileStage = window.innerWidth <= 760 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: !isMobileStage, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+  } catch (e) {
+    loadingEl.style.display = 'block';
+    loadingTxt.textContent = '当前浏览器无法创建 WebGL，导演台 3D 无法显示。请换浏览器或开启硬件加速后重试。';
+    loadingRetry.hidden = false;
+    loadingRetry.textContent = '关闭导演台';
+    loadingRetry.onclick = () => root.remove();
+    statusText.textContent = 'WebGL 不可用';
+    return { close: () => root.remove() };
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileStage ? 1.5 : 2));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = isMobileStage ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   stage.insertBefore(renderer.domElement, stage.firstChild);
@@ -712,7 +763,7 @@ export function open(node, opts = {}) {
   const sunLight = new THREE.DirectionalLight(0xFFF6E6, 1.85);
   sunLight.position.set(10, 16, 10);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.mapSize.set(isMobileStage ? 512 : 1024, isMobileStage ? 512 : 1024);
   sunLight.shadow.camera.near = 1;
   sunLight.shadow.camera.far = 60;
   sunLight.shadow.camera.left = -18; sunLight.shadow.camera.right = 18;
@@ -852,8 +903,9 @@ export function open(node, opts = {}) {
       const s = p.scale || 1; grp.scale.set(s, s, s);
     });
 
-    /* 更新导演视角里的路径弧线 & 机位视锥 */
-    if (pathLine) threeScene.remove(pathLine);
+    /* 更新导演视角里的路径弧线 & 机位视锥（播放中每 20 帧才重建几何，避免每帧新建） */
+    if (playing && (syncObjects._tick = (syncObjects._tick || 0) + 1) % 20 !== 0) return;
+    if (pathLine) { threeScene.remove(pathLine); pathLine.geometry.dispose(); pathLine.material.dispose(); pathLine = null; }
     if (camCone) threeScene.remove(camCone);
     if (scene.keyframes.length >= 2) {
       const kfs = scene.keyframes.slice().sort((a, b) => a.time - b.time);
@@ -912,23 +964,32 @@ export function open(node, opts = {}) {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (typeof requestRender === 'function') requestRender();
   }
 
   function renderFrame() {
     renderer.render(threeScene, camera);
     updateLabels();
-    floatBot.className = 'ds-float-bot' + (playing ? ' playing' : '');
-    floatBot.textContent = playing
+    const fbCls = 'ds-float-bot' + (playing ? ' playing' : '');
+    if (floatBot.className !== fbCls) floatBot.className = fbCls;
+    const fbTxt = playing
       ? `▶ 实时播放 ${playTime.toFixed(1)}s / ${scene.duration}s · ${Math.round(scene.camera.focal)}mm`
       : `16:9 · ${Math.round(scene.camera.focal)}mm · ${scene.camera.shot || '全景'} · 拖空白环绕 / 拖人偶摆位`;
+    if (floatBot.textContent !== fbTxt) floatBot.textContent = fbTxt;
   }
 
   /* ---------- UI 同步 ---------- */
   function selPerson() { return scene.persons.find((p) => p.id === selectedId) || scene.persons[0] || null; }
   function selProp() { return scene.props.find((p) => p.id === selectedId) || null; }
 
-  function syncTimeline() {
+  function syncTimeline(light) {
     const dur = scene.duration;
+    if (light) {
+      const ratioL = clamp((playTime / dur) * 100, 0, 100) + '%';
+      camHead.style.left = ratioL; perHead.style.left = ratioL;
+      timeLbl.textContent = `${playTime < 10 ? '0' : ''}${playTime.toFixed(1)} / ${dur < 10 ? '0' : ''}${dur.toFixed(1)}s`;
+      return;
+    }
     const kfs = scene.keyframes.slice().sort((a, b) => a.time - b.time);
     camLane.querySelectorAll('.ds-kf').forEach((e) => e.remove());
     perLane.querySelectorAll('.ds-kf').forEach((e) => e.remove());
@@ -1132,7 +1193,7 @@ export function open(node, opts = {}) {
     renderInspector();
     syncTimeline();
     syncObjects();
-    renderFrame();
+    requestRender();
   }
 
   function spawnCrowd(rows, cols, spacing) {
@@ -1158,14 +1219,20 @@ export function open(node, opts = {}) {
     syncAll();
   }
 
-  /* ---------- 丝滑 60/120fps 主循环（彻底修复卡死在 0.0s 的 Bug！） ---------- */
+  /* ---------- 按需渲染：静止不跑 RAF，播放/交互/阻尼时才连续 ---------- */
   let disposed = false;
-  function animate(ts) {
-    if (disposed) return;
+  let frameScheduled = false;
+  let renderCount = 0;
+  function requestRender() {
+    if (disposed || frameScheduled || document.hidden) return;
+    frameScheduled = true;
     rafId = requestAnimationFrame(animate);
+  }
+  function animate(ts) {
+    frameScheduled = false;
+    if (disposed || document.hidden) return;
     const dt = lastFrameTs ? Math.min(0.1, (ts - lastFrameTs) / 1000) : 0;
     lastFrameTs = ts;
-
     if (playing && !exporting) {
       playTime += dt;
       if (playTime >= scene.duration) {
@@ -1175,18 +1242,26 @@ export function open(node, opts = {}) {
       applyAt(scene, playTime);
       applyCameraFromState();
       syncObjects();
-      syncTimeline();
+      syncTimeline(true);
+      renderFrame(); renderCount++; root.setAttribute('data-render-count', String(renderCount));
+      if (playing) requestRender();
     } else {
-      controls.update();
+      const damping = controls.update();
+      renderFrame(); renderCount++; root.setAttribute('data-render-count', String(renderCount));
+      if (damping) requestRender();
     }
-    renderFrame();
   }
+  function onVisibility() { if (!document.hidden) { lastFrameTs = performance.now(); requestRender(); } }
+  document.addEventListener('visibilitychange', onVisibility);
+  controls.addEventListener('change', requestRender);
 
   function setPlaying(v) {
     playing = v;
     playBtn.textContent = v ? '⏸' : '▶';
     playBtn.classList.toggle('playing', v);
     if (!v) syncObjects();
+    lastFrameTs = performance.now();
+    requestRender();
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -1202,7 +1277,14 @@ export function open(node, opts = {}) {
   ftCrowd.onclick = () => spawnCrowd(3, 3, 1.35);
   ftGlb.onclick = () => glbInput.click();
   ftGrid.onclick = () => { showGrid = !showGrid; thirds.style.display = showGrid ? 'block' : 'none'; ftGrid.classList.toggle('on', showGrid); };
-  ftLbl.onclick = () => { scene.showLabels = !scene.showLabels; ftLbl.classList.toggle('on', scene.showLabels); updateLabels(); };
+  ftLbl.onclick = () => { scene.showLabels = !scene.showLabels; ftLbl.classList.toggle('on', scene.showLabels); updateLabels(); requestRender(); };
+  ftShadow.onclick = () => {
+    renderer.shadowMap.enabled = !renderer.shadowMap.enabled;
+    ftShadow.classList.toggle('on', renderer.shadowMap.enabled);
+    threeScene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.needsUpdate = true; }); });
+    statusText.textContent = renderer.shadowMap.enabled ? '阴影已开' : '阴影已关（更流畅）';
+    requestRender();
+  };
   themeBtn.onclick = () => {
     const order = ['classic', 'warm', 'warm-night'];
     const cur = document.documentElement.getAttribute('data-theme');
@@ -1231,7 +1313,7 @@ export function open(node, opts = {}) {
   function scrub(ev) {
     const r = camLane.getBoundingClientRect();
     playTime = clamp((ev.clientX - r.left) / Math.max(1, r.width), 0, 1) * scene.duration;
-    applyAt(scene, playTime); applyCameraFromState(); syncObjects(); syncTimeline();
+    applyAt(scene, playTime); applyCameraFromState(); syncObjects(); syncTimeline(); requestRender();
   }
   tracks.onpointerdown = (ev) => { scrubbing = true; tracks.setPointerCapture(ev.pointerId); scrub(ev); };
   tracks.onpointermove = (ev) => { if (scrubbing) scrub(ev); };
@@ -1272,7 +1354,7 @@ export function open(node, opts = {}) {
     if (raycaster.ray.intersectPlane(groundPlane, hitPt)) {
       draggingObj.x = clamp(hitPt.x, -16, 16);
       draggingObj.z = clamp(hitPt.z, -16, 16);
-      syncObjects();
+      syncObjects(); requestRender();
     }
   });
   window.addEventListener('pointerup', () => {
@@ -1398,6 +1480,7 @@ export function open(node, opts = {}) {
   function close() {
     disposed = true;
     cancelAnimationFrame(rafId);
+    document.removeEventListener('visibilitychange', onVisibility);
     setPlaying(false);
     if (opts.onSave) opts.onSave(cloneData(scene));
     renderer.dispose();
@@ -1414,30 +1497,54 @@ export function open(node, opts = {}) {
   applyCameraFromState();
   syncAll();
   lastFrameTs = performance.now();
-  rafId = requestAnimationFrame(animate);
+  requestRender();
 
   let loadSettled = false;
-  const slowTimer = setTimeout(() => {
-    if (!loadSettled) loadingEl.textContent = '模型加载较慢，正在继续…（网络慢时稍等，场景已可先摆位）';
-  }, 8000);
-  loadBaseMannequin((ratio) => {
-    if (!loadSettled) loadingEl.textContent = '正在加载 UE 人偶 3D 模型 (733KB)… ' + Math.round(ratio * 100) + '%';
-  }).then((gltf) => {
-    loadSettled = true;
-    clearTimeout(slowTimer);
-    baseGltf = gltf;
-    loadingEl.style.display = 'none';
-    if (gltf) {
-      for (const ent of personEntries.values()) { threeScene.remove(ent.root); ent.labelEl.remove(); }
-      personEntries.clear();
-      syncObjects();
-      statusText.textContent = '✓ 已加载真实 UE 人偶 GLB（8档素体 / 实时行走 / 阵列 / 0–60s）';
-    } else {
-      statusText.textContent = '未检测到 GLB，已切换平滑胶囊素体兜底';
+  function showModelState(st) {
+    if (loadSettled && st.status === 'ready') return;
+    if (st.status === 'ready') return;
+    if (st.status === 'error') {
+      loadingEl.style.display = 'block';
+      loadingTxt.textContent = 'UE 人偶加载失败：' + (st.error || '未知错误') + '。当前是胶囊占位，不是正式模型。';
+      loadingBar.style.width = Math.round((st.progress || 0) * 100) + '%';
+      loadingRetry.hidden = false;
+      statusText.textContent = '人偶加载失败，可点重试；胶囊仅为占位';
+      return;
     }
-  });
+    loadingEl.style.display = 'block';
+    loadingRetry.hidden = true;
+    const pct = Math.round((st.progress || 0) * 100);
+    const kb = st.loaded ? ' ' + Math.round(st.loaded / 1024) + '/' + Math.round((st.total || 750464) / 1024) + 'KB' : '';
+    loadingTxt.textContent = '正在加载 UE 人偶 ' + pct + '%' + kb + '（胶囊为占位，加载完自动替换）';
+    loadingBar.style.width = pct + '%';
+  }
+  function startModelLoad(forceRetry) {
+    loadSettled = false;
+    showModelState(modelLoadState.status === 'error' && !forceRetry ? modelLoadState : Object.assign({}, modelLoadState, { status: 'loading' }));
+    const slowTimer = setTimeout(() => {
+      if (!loadSettled && modelLoadState.status === 'loading') loadingTxt.textContent += ' · 网络较慢，继续等待中';
+    }, 8000);
+    loadBaseMannequin(showModelState, forceRetry).then((gltf) => {
+      clearTimeout(slowTimer);
+      if (disposed) return;
+      loadSettled = true;
+      baseGltf = gltf;
+      if (gltf) {
+        loadingEl.style.display = 'none';
+        for (const ent of personEntries.values()) { threeScene.remove(ent.root); ent.labelEl.remove(); }
+        personEntries.clear();
+        syncObjects();
+        statusText.textContent = '✓ 已加载真实 UE 人偶 GLB（8档素体 / 实时行走 / 阵列 / 0–60s）';
+        requestRender();
+      } else {
+        showModelState(modelLoadState);
+      }
+    });
+  }
+  loadingRetry.onclick = () => startModelLoad(true);
+  startModelLoad(false);
 
   return { close };
 }
 
-window.DirectorStage = { open, preload: preloadMannequin, focalToFov, fovToFocal, BODY_TYPES };
+window.DirectorStage = { open, preload: preloadMannequin, modelState, focalToFov, fovToFocal, BODY_TYPES };

@@ -625,6 +625,42 @@
     if (typeof positionGenPanel === 'function') positionGenPanel();
     if (typeof updateReturnNodeBtn === 'function') updateReturnNodeBtn();
   }
+  /* 性能：拖动/缩放/连线/小地图全部 rAF 合并，避免 pointermove 风暴 */
+  var transformRaf = 0, edgesRaf = 0, minimapRaf = 0, minimapLast = 0, pendingTempEdge = null;
+  function scheduleTransform(withMinimap) {
+    if (!transformRaf) transformRaf = requestAnimationFrame(function () { transformRaf = 0; applyTransform(); });
+    if (withMinimap) scheduleMinimap();
+  }
+  function scheduleMinimap(force) {
+    var now = performance.now();
+    if (!force && now - minimapLast < 90) return;
+    if (!minimapRaf) minimapRaf = requestAnimationFrame(function () { minimapRaf = 0; minimapLast = performance.now(); drawMinimap(); });
+  }
+  function scheduleEdges(temp) {
+    pendingTempEdge = temp || null;
+    if (!edgesRaf) edgesRaf = requestAnimationFrame(function () { edgesRaf = 0; renderEdges(pendingTempEdge); pendingTempEdge = null; });
+  }
+  /* 选中局部更新：只切换 class 与 +手柄，不全量重建节点 DOM */
+  function refreshPlusHandles(el, n) {
+    el.querySelectorAll('.plus-handle').forEach(function (x) { x.remove(); });
+    if (n && n.id === selectedNodeId) {
+      el.insertAdjacentHTML('beforeend',
+        '<button type="button" class="plus-handle plus-left" data-plus="left" title="添加上游节点并连线">+</button>' +
+        '<button type="button" class="plus-handle plus-right" data-plus="right" title="引用该节点生成下游">+</button>');
+    }
+  }
+  function updateSelectionDom() {
+    nodesLayer.querySelectorAll('.node').forEach(function (el) {
+      var id = el.getAttribute('data-node-id');
+      var on = id === selectedNodeId;
+      if (el.classList.contains('selected') !== on) el.classList.toggle('selected', on);
+      refreshPlusHandles(el, on ? nodeById(id) : null);
+    });
+    edgesSvg.querySelectorAll('.edge-hit').forEach(function (hit) {
+      var prev = hit.previousElementSibling;
+      if (prev) prev.classList.toggle('selected', hit.getAttribute('data-edge-id') === selectedEdgeId);
+    });
+  }
   function updateReturnNodeBtn() {
     var btn = $('returnNodeBtn'); if (!btn) return;
     var nodes = ep().nodes;
@@ -663,7 +699,7 @@
     view.scale = clamp(view.scale * factor, 0.25, 2.5);
     view.x = px - r.left - before.x * view.scale;
     view.y = py - r.top - before.y * view.scale;
-    applyTransform(); drawMinimap();
+    scheduleTransform(true);
   }
 
   function portPos(node, port) {
@@ -706,8 +742,8 @@
         var imgSrc = n.outputImage;
         var vidSrc = n.outputVideo;
         inner = '<div class="node-media">' +
-          (vidSrc ? '<video src="' + esc(vidSrc) + '" controls muted playsinline style="width:100%;height:100%;object-fit:cover"></video>'
-            : (imgSrc ? '<img src="' + esc(imgSrc) + '" alt="构图图">'
+          (vidSrc ? '<video preload="metadata" src="' + esc(vidSrc) + '" controls muted playsinline style="width:100%;height:100%;object-fit:cover"></video>'
+            : (imgSrc ? '<img loading="lazy" decoding="async" src="' + esc(imgSrc) + '" alt="构图图">'
             : '<div class="node-media-ph ph-dir">' + icon('cube') + '<span>3D 导演台 · UE素体</span><span style="opacity:.85;font-size:11px">' + kfc + ' 关键帧 · ' + durLbl + ' (0–60s)</span></div>')) +
           '</div>';
       } else if (n.type === 'audio') {
@@ -718,14 +754,14 @@
         var segCount = incomingRefs.length;
         inner = '<div class="node-media">' +
           (n.output && n.output.kind === 'video' && n.output.value
-            ? '<video src="' + esc(n.output.value) + '" controls muted playsinline></video>'
+            ? '<video preload="metadata" src="' + esc(n.output.value) + '" controls muted playsinline></video>'
             : '<div class="node-media-ph ph-compose"><span class="node-media-pill">选段合成</span>' + icon('film') +
               '<span style="font-size:11px;opacity:.9">已连入 ' + segCount + ' 段 · 按连线顺序合成</span></div>') +
           '</div>' + (n.prompt ? '<div class="node-prompt" style="-webkit-line-clamp:2">' + esc(n.prompt) + '</div>' : '');
       } else {
         var mediaHtml = '';
-        if (n.output && n.output.kind === 'video' && n.output.value) mediaHtml = '<video src="' + esc(n.output.value) + '" controls muted></video>';
-        else if ((n.output && n.output.kind === 'image' && n.output.value) || n.outputImage) mediaHtml = '<img src="' + esc(n.output.value || n.outputImage) + '" alt="">';
+        if (n.output && n.output.kind === 'video' && n.output.value) mediaHtml = '<video preload="metadata" src="' + esc(n.output.value) + '" controls muted playsinline></video>';
+        else if ((n.output && n.output.kind === 'image' && n.output.value) || n.outputImage) mediaHtml = '<img loading="lazy" decoding="async" src="' + esc(n.output.value || n.outputImage) + '" alt="">';
         else {
           var ph = (n.config && n.config.ph) || (n.type === 'video' ? 'ph-vid' : 'ph-img');
           var pill = (n.config && n.config.pill) || (n.type === 'video' ? '16:9 · 视频' : '16:9 · 图片');
@@ -1361,7 +1397,7 @@
     $('genRun').onclick = function () { if (canvasRefMode) return toast('画布参考选择中，无法生成'); runNode(n.id); };
     var ta = $('genPrompt');
     ta.addEventListener('input', function () {
-      n.prompt = ta.value; renderNodes(); save(); maybeShowAtMenu(ta);
+      n.prompt = ta.value; save(); maybeShowAtMenu(ta);
     });
     ta.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { e.stopPropagation(); $('genAtMenu').hidden = true; }
@@ -2058,9 +2094,9 @@
       '</div>';
 
     $('edClose').onclick = $('edClose2').onclick = closeEditPanel;
-    $('edTitle').oninput = function () { n.title = this.value; renderNodes(); save(); };
+    $('edTitle').oninput = function () { n.title = this.value; var te = nodesLayer.querySelector('[data-node-id="' + n.id + '"] .node-title-text'); if (te) te.textContent = this.value; save(); };
     $('edExec').onchange = function () { n.executor = this.value; renderNodes(); save(); };
-    $('edPrompt').oninput = function () { n.prompt = this.value; renderNodes(); save(); };
+    $('edPrompt').oninput = function () { n.prompt = this.value; save(); }; $('edPrompt').onchange = function () { renderNodes(); };
     panel.querySelectorAll('[data-edge-role]').forEach(function (sel) {
       sel.onchange = function () {
         var edge = ep().edges.filter(function (x) { return x.id === sel.getAttribute('data-edge-role'); })[0];
@@ -2407,7 +2443,7 @@
 
     if (e.target.classList && e.target.classList.contains('edge-hit')) {
       selectedEdgeId = e.target.getAttribute('data-edge-id'); selectedNodeId = null;
-      renderNodes(); renderEdges(); renderSelectionBar(); return;
+      updateSelectionDom(); renderSelectionBar(); return;
     }
 
     var nodeEl = e.target.closest('.node');
@@ -2416,7 +2452,8 @@
       if (e.altKey && n) { n = duplicateNode(n, 0, 0); toast('Alt+拖动：已复制节点，拖动的是副本'); }
       selectedNodeId = n.id; selectedEdgeId = null;
       drag = { kind: 'node', node: n, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, moved: false };
-      renderNodes(); renderEdges(); renderSelectionBar();
+      updateSelectionDom(); renderSelectionBar();
+      syncGenPanel(n);
       try { vp.setPointerCapture(e.pointerId); } catch (err) {} return;
     }
 
@@ -2436,21 +2473,24 @@
       pinchPrev = d; return;
     }
     if (!drag) return;
+    var DRAG_THRESHOLD = e.pointerType === 'touch' ? 8 : 4;
     if (drag.kind === 'pan') {
       var dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
-      if (Math.hypot(dx, dy) > 4) drag.moved = true;
-      view.x = drag.ox + dx; view.y = drag.oy + dy; applyTransform(); drawMinimap();
+      if (!drag.moved && Math.hypot(dx, dy) <= DRAG_THRESHOLD) return;
+      drag.moved = true;
+      view.x = drag.ox + dx; view.y = drag.oy + dy; scheduleTransform(true);
     } else if (drag.kind === 'node') {
       var nx = e.clientX - drag.sx, ny = e.clientY - drag.sy;
-      if (Math.hypot(nx, ny) > 4) drag.moved = true;
+      if (!drag.moved && Math.hypot(nx, ny) <= DRAG_THRESHOLD) return;
+      drag.moved = true;
       drag.node.x = Math.round(drag.ox + nx / view.scale);
       drag.node.y = Math.round(drag.oy + ny / view.scale);
       var dom = nodesLayer.querySelector('[data-node-id="' + drag.node.id + '"]');
-      if (dom) { dom.style.left = drag.node.x + 'px'; dom.style.top = drag.node.y + 'px'; }
-      renderEdges(); drawMinimap(); positionGenPanel();
+      if (dom) dom.style.transform = 'translate(' + (drag.node.x - drag.ox) + 'px,' + (drag.node.y - drag.oy) + 'px)';
+      scheduleEdges(); scheduleMinimap(); scheduleTransform(false);
     } else if (drag.kind === 'port') {
       var src = nodeById(drag.nodeId);
-      if (src) renderEdges({ from: portPos(src, drag.port), to: screenToWorld(e.clientX, e.clientY) });
+      if (src) scheduleEdges({ from: portPos(src, drag.port), to: screenToWorld(e.clientX, e.clientY) });
     }
   });
   vp.addEventListener('pointerup', function (e) {
@@ -2466,14 +2506,20 @@
       }
       pendingPort = null; renderEdges();
     } else if (drag && drag.kind === 'node' && drag.moved) {
-      save();
+      var dom2 = nodesLayer.querySelector('[data-node-id="' + drag.node.id + '"]');
+      if (dom2) { dom2.style.transform = ''; dom2.style.left = drag.node.x + 'px'; dom2.style.top = drag.node.y + 'px'; }
+      renderEdges(); drawMinimap(); save();
     } else if (drag && drag.kind === 'pan' && !drag.moved) {
-      selectedNodeId = null; selectedEdgeId = null; closeEditPanel(); $('moreMenu').hidden = true;
-      renderNodes(); renderEdges(); renderSelectionBar();
+      selectedNodeId = null; selectedEdgeId = null; closeEditPanel(); closeGenPanel(); $('moreMenu').hidden = true;
+      updateSelectionDom(); renderSelectionBar();
+    } else if (drag && drag.kind === 'pan' && drag.moved) {
+      applyTransform(); drawMinimap();
     }
+    if (drag && drag.moved) vp._lastDragEnd = performance.now();
     drag = null;
   });
   vp.addEventListener('dblclick', function (e) {
+    if (performance.now() - (vp._lastDragEnd || 0) < 350) return;
     var nodeEl = e.target.closest('.node');
     if (!nodeEl) return;
     var n = nodeById(nodeEl.getAttribute('data-node-id'));
@@ -2491,7 +2537,7 @@
     e.preventDefault();
     var nodeEl = e.target.closest('.node');
     var node = nodeEl ? nodeById(nodeEl.getAttribute('data-node-id')) : null;
-    if (node) { selectedNodeId = node.id; selectedEdgeId = null; renderNodes(); renderEdges(); renderSelectionBar(); }
+    if (node) { selectedNodeId = node.id; selectedEdgeId = null; updateSelectionDom(); renderSelectionBar(); }
     openCtxMenu(e.clientX, e.clientY, node);
   });
   $('returnNodeBtn').onclick = function () { fitAll(); toast('已返回节点'); };
@@ -2751,6 +2797,6 @@
   showView(state.viewMode || 'home');
   /* 空闲时预加载导演台 UE 人偶模型，打开导演台不再干等 733KB */
   var preloadDirector = function () { if (window.DirectorStage && window.DirectorStage.preload) window.DirectorStage.preload(); };
-  if (window.requestIdleCallback) window.requestIdleCallback(preloadDirector, { timeout: 3000 });
-  else setTimeout(preloadDirector, 1200);
+  preloadDirector();
+  setTimeout(preloadDirector, 600); /* 模块晚到时补一次（内部去重） */
 })();

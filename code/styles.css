@@ -811,3 +811,42 @@ textarea.text-input{white-space:pre-wrap}
   .shortcut-row kbd{min-width:118px}
   .gen-picker-star{width:42px}
 }
+
+/* 第三批：移动端点击手感 + 性能 */
+button{-webkit-tap-highlight-color:transparent}
+button:active,.dock-btn:active,.gen-card:active,.gen-tool:active,.plus-menu-item:active,.ctx-item:active,.feature-item:active{transform:scale(.97)}
+.node:active .node-card{outline:2px solid var(--brand-border)}
+.canvas-viewport{touch-action:none;overscroll-behavior:none}
+.world{will-change:transform}
+.node{will-change:transform}
+.gen-panel,.edit-panel,.left-panel,.assistant-panel{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+@media (max-width:760px){
+  button,.btn,.btn-chip,.icon-btn{min-height:44px}
+  .icon-btn,.zoom-label{min-width:44px;height:44px}
+  .dock-btn{min-height:52px;padding:7px 2px}
+  .selection-bar{gap:8px;padding:8px}
+  .selection-bar button{min-height:44px;padding:0 14px}
+  .run-btn{width:44px;height:44px}
+  .node-link-act,.director-open-btn{min-height:44px;padding:0 12px}
+  .node-try-btn{min-height:36px;padding:4px 12px}
+  .plus-handle{width:34px;height:34px}
+  .plus-handle::after{content:'';position:absolute;inset:-6px;border-radius:50%}/* 热区46px */
+  .port{width:18px;height:18px}
+  .port::after{inset:-14px}/* 热区46px */
+  .gen-tool{min-height:44px;padding:0 14px}
+  .gen-card{min-height:64px}
+  .gen-model-btn,.gen-param-btn,.gen-run{min-height:52px}
+  .gen-param-opt{min-height:44px;padding:8px 14px}
+  .gen-model-item,.gen-at-item,.gen-picker-item{min-height:48px}
+  .gen-picker-tab{min-height:40px;padding:8px 15px}
+  .gen-picker-star{width:44px;min-height:48px}
+  .plus-menu-item,.ctx-item{height:48px}
+  .feature-item{min-height:48px}
+  .canvas-ref-bar button{min-height:44px;padding:0 14px}
+  .return-node-btn{min-height:44px;padding:10px 18px;white-space:nowrap}
+  .sb-item,.ep-item{min-height:48px}
+  input,textarea,select{font-size:16px}/* 防 iOS 聚焦自动放大 */
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none !important;animation:none !important}
+}
