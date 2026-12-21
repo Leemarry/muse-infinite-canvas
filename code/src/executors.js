@@ -210,6 +210,10 @@ Muse / Gemini 执行后回填，绝不假装生成。
       任务ID: task.id, 画布ID: task.boardId, 节点ID: task.nodeId,
       节点类型: task.nodeType, 节点标题: task.title,
       执行器: executor, 交给谁: target,
+      偏好模型: task.preferredModel || '（未指定）',
+      生成参数: task.genParams || '（未指定）',
+      引用素材: task.genRefs || [],
+      模型说明: '偏好模型仅为用户偏好；该模型不可用时自动换可用模型生成，并在自检说明中写明实际使用的模型。',
       提示词: task.prompt || '',
       输入: (task.inputs || []).map(function (i) {
         return { 来源节点: i.fromTitle, 角色: i.role, 类型: i.kind,

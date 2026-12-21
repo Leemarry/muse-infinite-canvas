@@ -33,6 +33,54 @@
     { id: 'claude-mail', label: '其他 Muse 模型 · 派活' }
   ];
 
+  /* LibTV 第一批：偏好模型（只写进任务单，实际执行仍走现有执行通道，不可用自动换） */
+  var GEN_MODELS = {
+    image: [
+      { id: 'seedream-5.5', name: 'Seedream 5.5', desc: '一致性强，画面细腻' },
+      { id: 'seedream-5.0', name: 'Seedream 5.0', desc: '综合能力强，生成速度快' },
+      { id: 'nano-banana-pro', name: 'Nano Banana Pro', desc: '质感细腻，人物一致性强' },
+      { id: 'midjourney', name: 'Midjourney', desc: '审美细腻，氛围感出色' },
+      { id: 'g-image-2', name: 'G-Image 2', desc: '真实感强，文字渲染精准' },
+      { id: 'claude-default', name: 'Muse 默认', desc: '走现有执行通道直接生成' }
+    ],
+    video: [
+      { id: 'seedance', name: 'Seedance', desc: '动作连贯，首尾帧衔接稳' },
+      { id: 'kling', name: '可灵 Kling', desc: '运镜自然，人物一致性稳' },
+      { id: 'veo', name: 'Veo', desc: '物理真实，音画一体' },
+      { id: 'sora', name: 'Sora', desc: '长镜头与世界模拟强' },
+      { id: 'claude-default', name: 'Muse 默认', desc: '走现有执行通道直接生成' }
+    ]
+  };
+  var GEN_RATIOS = ['智能', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9', '2.35:1', '1:2.35'];
+  /* 风格/配色/构图内置预设（自写中文片段与色卡，不用外部素材） */
+  var GEN_PRESETS = {
+    style: { label: '风格', items: [
+      { id: 'st1', cat: '影视', name: '东方暗金写实电影', desc: '暖金逆光 · 体积光 · 胶片颗粒', frag: '东方暗金写实电影质感，暖金逆光穿云体积光，胶片颗粒感', c1: '#78350F', c2: '#F59E0B' },
+      { id: 'st2', cat: '影视', name: '青灰冷峻武侠', desc: '低饱和 · 冷光 · 硬朗质感', frag: '青灰冷峻武侠电影质感，低饱和冷光，衣料与兵器质感硬朗', c1: '#164E63', c2: '#67E8F9' },
+      { id: 'st3', cat: '国风', name: '暖纸国风水墨', desc: '宣纸底 · 留白 · 墨色晕染', frag: '暖纸国风水墨风，宣纸质感底，墨色晕染与大面积留白', c1: '#F5E6C8', c2: '#8A5A2B' },
+      { id: 'st4', cat: '影视', name: '赛博霓虹夜景', desc: '霓虹反射 · 雨夜街道', frag: '赛博霓虹夜景，湿润地面反射霓虹光，雨雾氛围', c1: '#1E1B4B', c2: '#EC4899' },
+      { id: 'st5', cat: '动漫', name: '日系清新动画', desc: '明亮通透 · 干净线条', frag: '日系清新动画风，明亮通透色彩，干净线条与柔和阴影', c1: '#7DD3FC', c2: '#FDE68A' },
+      { id: 'st6', cat: '纪实', name: '复古胶片纪实', desc: '褪色暖调 · 生活气息', frag: '复古胶片纪实风，轻微褪色暖调，自然光与生活气息', c1: '#92400E', c2: '#FCD34D' }
+    ] },
+    color: { label: '配色', items: [
+      { id: 'co1', cat: '暖调', name: '暖金逆光', desc: '金橙高光配深褐阴影', frag: '配色以暖金逆光为主，金橙高光配深褐阴影', c1: '#F59E0B', c2: '#451A03' },
+      { id: 'co2', cat: '冷调', name: '青灰低饱和', desc: '青灰主调 · 克制冷静', frag: '配色以青灰低饱和为主，克制冷静，少量暖色点缀', c1: '#475569', c2: '#A5F3FC' },
+      { id: 'co3', cat: '国风', name: '朱砂墨黑', desc: '朱砂红撞墨黑宣纸白', frag: '配色为朱砂红、墨黑与宣纸白，高对比国风配色', c1: '#DC2626', c2: '#111827' },
+      { id: 'co4', cat: '冷调', name: '雾蓝月光', desc: '雾蓝银白 · 夜色清冷', frag: '配色以雾蓝与银白月光为主，夜色清冷通透', c1: '#1D4ED8', c2: '#E0E7FF' },
+      { id: 'co5', cat: '暖调', name: '奶油暖阳', desc: '奶油黄配浅咖 · 柔和治愈', frag: '配色为奶油黄与浅咖，柔和治愈的暖阳氛围', c1: '#FEF3C7', c2: '#D97706' },
+      { id: 'co6', cat: '纪实', name: '高对比黑白', desc: '纯黑白 · 影调硬朗', frag: '高对比黑白影调，灰阶层次分明，影调硬朗', c1: '#111827', c2: '#F9FAFB' }
+    ] },
+    comp: { label: '构图', items: [
+      { id: 'cp1', cat: '景别', name: '远景大全景', desc: '人物渺小 · 环境压迫', frag: '构图为远景大全景，人物在宏大环境中显得渺小', c1: '#0F766E', c2: '#99F6E4' },
+      { id: 'cp2', cat: '景别', name: '中景过肩', desc: '过肩对峙 · 临场感', frag: '构图为中景过肩镜头，前景肩部虚化，临场对峙感强', c1: '#7C3AED', c2: '#DDD6FE' },
+      { id: 'cp3', cat: '景别', name: '特写压迫感', desc: '面部特写 · 眼神压迫', frag: '构图为面部特写，眼神直视镜头，压迫感强', c1: '#991B1B', c2: '#FCA5A5' },
+      { id: 'cp4', cat: '机位', name: '低角度仰拍', desc: '英雄感 · 气势压人', frag: '低角度仰拍机位，主体气势压人，英雄感强', c1: '#92400E', c2: '#FDE68A' },
+      { id: 'cp5', cat: '机位', name: '俯拍纵深', desc: '高空俯瞰 · 纵深引导线', frag: '高空俯拍机位，道路/河流形成纵深引导线', c1: '#0369A1', c2: '#BAE6FD' },
+      { id: 'cp6', cat: '机位', name: '对称中轴', desc: '左右对称 · 仪式感', frag: '严格对称中轴构图，主体居中，仪式感强', c1: '#374151', c2: '#F3F4F6' },
+      { id: 'cp7', cat: '景别', name: '三分法留白', desc: '主体偏置 · 大面积留白', frag: '三分法构图，主体偏置一侧，大面积留白呼吸感', c1: '#65A30D', c2: '#ECFCCB' }
+    ] }
+  };
+
   var PRESET_PROMPTS = [
     { id: 'p1', cat: '风格契约', title: '东方暗金写实电影', body: '东方暗金写实电影质感，暖金逆光穿云体积光，低饱和玄铁灰配暖橙火光，胶片颗粒感，16:9，无字幕无水印。' },
     { id: 'p2', cat: '三视图',   title: '角色标准三视图基准', body: '纯浅灰背景角色设定三视图（正面、侧面、背面），同比例站立，面部与发型五官清晰一致，服装纹理与配饰完整，无文字无水印，作为后续全剧唯一参考基准。' },
@@ -571,6 +619,7 @@
     var pct = Math.round(view.scale * 100) + '%';
     if ($('zoomLabel')) $('zoomLabel').textContent = pct;
     if ($('zoomPillMobile')) $('zoomPillMobile').textContent = pct;
+    if (typeof positionGenPanel === 'function') positionGenPanel();
   }
   function screenToWorld(cx, cy) {
     var r = vp.getBoundingClientRect();
@@ -679,6 +728,10 @@
       }
 
       var ports = '<span class="port port-in" data-port="in" title="输入端口"></span>';
+      if (n.id === selectedNodeId) {
+        ports += '<button type="button" class="plus-handle plus-left" data-plus="left" title="添加上游节点并连线">+</button>' +
+                 '<button type="button" class="plus-handle plus-right" data-plus="right" title="引用该节点生成下游">+</button>';
+      }
       if (n.type === 'director') {
         ports += '<span class="port port-out-image" data-port="out-image" title="输出构图图"></span><span class="port-label port-label-image">构图</span>' +
                  '<span class="port port-out-video" data-port="out-video" title="输出参考视频"></span><span class="port-label port-label-video">视频</span>';
@@ -1150,9 +1203,351 @@
     toast('已生成「' + label + '」标准任务单（由 Muse 调模型/FFmpeg 执行）');
   }
 
+  /* ================= LibTV 第一批：节点下方锚定生成器 =================
+     面板挂在 canvasWrap（画布变换层之外），屏幕尺寸恒定，只锚定节点位置。 */
+  var genNodeId = null, genExpanded = false, genPop = null; // genPop: model|params|at|null
+  function genCfg(n) {
+    n.config = n.config || {};
+    if (!n.config.gen) n.config.gen = {};
+    var g = n.config.gen;
+    if (!g.model) g.model = n.type === 'video' ? 'seedance' : 'seedream-5.5';
+    if (!g.ratio) g.ratio = '16:9';
+    if (!g.res) g.res = '2K';
+    if (!g.count) g.count = 1;
+    if (!g.duration) g.duration = '5s';
+    if (!g.refs) g.refs = [];
+    return g;
+  }
+  function genModel(n) {
+    var list = GEN_MODELS[n.type] || GEN_MODELS.image;
+    return list.filter(function (m) { return m.id === genCfg(n).model; })[0] || list[0];
+  }
+  function genParamText(n) {
+    var g = genCfg(n);
+    return n.type === 'video' ? (g.ratio + ' · ' + g.res + ' · ' + g.duration)
+      : (g.ratio + ' · ' + g.res + ' · ' + g.count + '张');
+  }
+  function genFullPrompt(n) {
+    var g = genCfg(n), parts = [];
+    ['style', 'color', 'comp'].forEach(function (k) { if (g[k] && g[k].frag) parts.push(g[k].frag); });
+    var base = (n.prompt || '').trim();
+    var extra = parts.filter(function (f) { return base.indexOf(f) < 0; });
+    return base + (extra.length ? (base ? '。' : '') + extra.join('；') + '。' : '');
+  }
+  function syncGenPanel(n) {
+    if (n && (n.type === 'image' || n.type === 'video')) {
+      if (genNodeId !== n.id) { genNodeId = n.id; genExpanded = false; genPop = null; renderGenPanel(); }
+      else positionGenPanel();
+    } else if (genNodeId) closeGenPanel();
+  }
+  function closeGenPanel() {
+    genNodeId = null; genExpanded = false; genPop = null;
+    var p = $('genPanel'); if (p) { p.hidden = true; p.classList.remove('expanded'); }
+    hidePlusMenu();
+  }
+  function positionGenPanel() {
+    var panel = $('genPanel');
+    if (!panel || panel.hidden || !genNodeId) return;
+    var n = nodeById(genNodeId); if (!n) return;
+    var wrap = $('canvasWrap'); if (!wrap) return;
+    var ww = wrap.clientWidth, wh = wrap.clientHeight;
+    if (genExpanded) {
+      panel.style.left = '8px'; panel.style.right = '8px'; panel.style.top = '8px';
+      panel.style.width = 'auto'; panel.style.maxHeight = (wh - 92) + 'px';
+      return;
+    }
+    panel.style.right = 'auto';
+    var pw = Math.min(580, ww - 16);
+    panel.style.width = pw + 'px';
+    panel.style.maxHeight = Math.min(wh - 92, 560) + 'px';
+    var nodeLeft = view.x + n.x * view.scale;
+    var nodeTop = view.y + (n.y - 28) * view.scale;
+    var nodeBottom = view.y + (n.y + n.h) * view.scale;
+    var left = clamp(nodeLeft + (n.w * view.scale) / 2 - pw / 2, 8, Math.max(8, ww - pw - 8));
+    panel.style.left = left + 'px';
+    var ph = panel.offsetHeight || 320;
+    var top = nodeBottom + 12;
+    if (top + ph > wh - 84) top = nodeTop - ph - 12; // 超出视口上翻
+    panel.style.top = clamp(top, 8, Math.max(8, wh - ph - 84)) + 'px';
+  }
+  function genCardHtml(n, key) {
+    var g = genCfg(n), sel = g[key];
+    var spec = GEN_PRESETS[key];
+    var bg = sel ? 'background:linear-gradient(135deg,' + sel.c1 + ',' + sel.c2 + ')' : '';
+    return '<button type="button" class="gen-card' + (sel ? ' has' : '') + '" data-gen-card="' + key + '">' +
+      '<span class="gen-card-thumb" style="' + bg + '">' + (sel ? '' : icon('sparkles')) + '</span>' +
+      '<span class="gen-card-txt"><strong>' + spec.label + '</strong><span>' + esc(sel ? sel.name : '点击选择') + '</span></span></button>';
+  }
+  function renderGenPanel() {
+    var panel = $('genPanel');
+    var n = genNodeId ? nodeById(genNodeId) : null;
+    if (!panel || !n) return;
+    var g = genCfg(n), model = genModel(n);
+    panel.hidden = false;
+    panel.classList.toggle('expanded', genExpanded);
+    panel.innerHTML =
+      '<div class="gen-head"><strong>' + esc(n.title) + '</strong>' +
+        '<span class="gen-head-sub">' + (n.type === 'video' ? '视频生成器' : '图片生成器') + '</span>' +
+        '<button type="button" class="icon-btn" id="genExpand" title="' + (genExpanded ? '缩小返回' : '展开大编辑') + '">' + icon('fit') + '</button>' +
+        '<button type="button" class="icon-btn" id="genClose" title="关闭（Esc）">' + icon('x') + '</button></div>' +
+      '<div class="gen-cards">' + genCardHtml(n, 'style') + genCardHtml(n, 'color') + genCardHtml(n, 'comp') + '</div>' +
+      '<div class="gen-tools">' +
+        '<button type="button" class="gen-tool" id="genUpload">' + icon('upload') + '<span>上传</span></button>' +
+        '<button type="button" class="gen-tool" id="genCanvasRef">' + icon('image') + '<span>画布参考</span></button>' +
+        '<button type="button" class="gen-tool" id="genPresetPrompt">' + icon('book') + '<span>预设提示词</span></button>' +
+        (g.refs.length ? '<span class="gen-refs">' + g.refs.slice(-3).map(function (r) { return '<span class="gen-ref">@' + esc(r.title) + '</span>'; }).join('') + '</span>' : '') +
+      '</div>' +
+      '<div class="gen-prompt-wrap"><textarea id="genPrompt" class="gen-prompt" rows="' + (genExpanded ? 7 : 3) + '" ' +
+        'placeholder="描述你想要生成的内容，@引用素材">' + esc(n.prompt || '') + '</textarea>' +
+        '<div id="genAtMenu" class="gen-at-menu" hidden></div></div>' +
+      '<div class="gen-foot">' +
+        '<button type="button" class="gen-model-btn" id="genModelBtn"><strong>' + esc(model.name) + '</strong><span>' + esc(model.desc) + '</span></button>' +
+        '<button type="button" class="gen-param-btn" id="genParamBtn">' + esc(genParamText(n)) + '</button>' +
+        '<button type="button" class="gen-run" id="genRun" title="生成">' + icon('play') + '<span>生成</span></button>' +
+      '</div>' +
+      '<div id="genPop" class="gen-pop" hidden></div>' +
+      '<div class="gen-note">偏好模型写进任务单，实际执行走现有执行通道；偏好不可用时自动换可用模型并在自检说明。</div>';
+    hydrateIcons(panel);
+    panel.querySelectorAll('[data-gen-card]').forEach(function (b) {
+      b.onclick = function () { openGenPicker(b.getAttribute('data-gen-card')); };
+    });
+    $('genClose').onclick = function () {
+      selectedNodeId = null; closeGenPanel(); renderNodes(); renderSelectionBar();
+    };
+    $('genExpand').onclick = function () { genExpanded = !genExpanded; renderGenPanel(); };
+    $('genUpload').onclick = function () { uploadTargetNodeId = n.id; $('globalFileInput').click(); };
+    $('genCanvasRef').onclick = function () { openGenRefPicker(); };
+    $('genPresetPrompt').onclick = function () { openGenPicker('prompt'); };
+    $('genModelBtn').onclick = function () { toggleGenPop(genPop === 'model' ? null : 'model'); };
+    $('genParamBtn').onclick = function () { toggleGenPop(genPop === 'params' ? null : 'params'); };
+    $('genRun').onclick = function () { runNode(n.id); };
+    var ta = $('genPrompt');
+    ta.addEventListener('input', function () {
+      n.prompt = ta.value; renderNodes(); save(); maybeShowAtMenu(ta);
+    });
+    ta.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.stopPropagation(); $('genAtMenu').hidden = true; }
+    });
+    if (genPop) renderGenPop();
+    positionGenPanel();
+    requestAnimationFrame(positionGenPanel);
+  }
+  function toggleGenPop(kind) { genPop = kind; renderGenPop(); positionGenPanel(); }
+  function renderGenPop() {
+    var pop = $('genPop'); if (!pop) return;
+    var n = genNodeId ? nodeById(genNodeId) : null;
+    if (!n || !genPop) { pop.hidden = true; pop.innerHTML = ''; return; }
+    var g = genCfg(n);
+    pop.hidden = false;
+    if (genPop === 'model') {
+      pop.innerHTML = '<div class="gen-pop-title">选择偏好模型（不可用自动换）</div>' +
+        (GEN_MODELS[n.type] || GEN_MODELS.image).map(function (m) {
+          return '<button type="button" class="gen-model-item' + (g.model === m.id ? ' active' : '') + '" data-gen-model="' + m.id + '">' +
+            '<strong>' + esc(m.name) + '</strong><span>' + esc(m.desc) + '</span></button>';
+        }).join('');
+      pop.querySelectorAll('[data-gen-model]').forEach(function (b) {
+        b.onclick = function () { g.model = b.getAttribute('data-gen-model'); genPop = null; save(); renderGenPanel(); toast('偏好模型：' + genModel(n).name); };
+      });
+    } else if (genPop === 'params') {
+      var group = function (label, key, opts) {
+        return '<div class="gen-param-group"><span>' + label + '</span><div class="gen-param-opts">' +
+          opts.map(function (o) {
+            return '<button type="button" class="gen-param-opt' + (String(g[key]) === String(o) ? ' active' : '') + '" data-gen-param="' + key + '" data-val="' + esc(o) + '">' + esc(o) + '</button>';
+          }).join('') + '</div></div>';
+      };
+      pop.innerHTML = '<div class="gen-pop-title">生成参数</div>' +
+        group('比例', 'ratio', GEN_RATIOS) +
+        group('分辨率', 'res', ['1K', '2K', '4K']) +
+        (n.type === 'video' ? group('时长', 'duration', ['3s', '5s', '8s', '10s', '15s'])
+                            : group('数量', 'count', [1, 2, 3, 4]));
+      pop.querySelectorAll('[data-gen-param]').forEach(function (b) {
+        b.onclick = function () {
+          var k = b.getAttribute('data-gen-param'), v = b.getAttribute('data-val');
+          g[k] = k === 'count' ? parseInt(v, 10) : v;
+          save(); renderGenPanel(); genPop = 'params'; renderGenPop(); positionGenPanel();
+        };
+      });
+    }
+  }
+  /* @引用：输入 @ 弹出画布节点/素材列表 */
+  function genRefItems(n) {
+    var items = ep().nodes.filter(function (x) { return x.id !== n.id; }).map(function (x) {
+      return { kind: 'node', id: x.id, title: x.title, sub: (NODE_TYPES[x.type] || {}).name + '节点' };
+    });
+    (proj().assets || []).slice(0, 20).forEach(function (a) {
+      items.push({ kind: 'asset', id: a.id, title: a.name, sub: '共享素材库' });
+    });
+    return items;
+  }
+  function insertGenRef(n, item, ta) {
+    var g = genCfg(n);
+    if (!g.refs.some(function (r) { return r.id === item.id; })) g.refs.push({ kind: item.kind, id: item.id, title: item.title });
+    if (item.kind === 'node') {
+      var exists = ep().edges.some(function (e) { return e.from === item.id && e.to === n.id; });
+      if (!exists) connect(item.id, 'out', n.id, 'in');
+    }
+    if (ta) {
+      var pos = ta.selectionStart || ta.value.length;
+      var before = ta.value.slice(0, pos), after = ta.value.slice(pos);
+      before = before.replace(/@[^@\s]*$/, '');
+      ta.value = before + '@' + item.title + ' ' + after;
+      n.prompt = ta.value;
+      ta.focus();
+      var np = (before + '@' + item.title + ' ').length;
+      try { ta.setSelectionRange(np, np); } catch (e) {}
+    } else {
+      n.prompt = ((n.prompt || '') + ' @' + item.title).trim();
+    }
+    renderNodes(); save();
+    toast('已引用 @' + item.title + (item.kind === 'node' ? ' 并连线' : ''));
+  }
+  function maybeShowAtMenu(ta) {
+    var menu = $('genAtMenu'); if (!menu) return;
+    var n = genNodeId ? nodeById(genNodeId) : null; if (!n) return;
+    var pos = ta.selectionStart || 0;
+    var m = ta.value.slice(0, pos).match(/@([^@\s]*)$/);
+    if (!m) { menu.hidden = true; return; }
+    var q = m[1];
+    var items = genRefItems(n).filter(function (i) { return !q || i.title.indexOf(q) >= 0; }).slice(0, 8);
+    if (!items.length) { menu.hidden = true; return; }
+    menu.hidden = false;
+    menu.innerHTML = items.map(function (i, idx) {
+      return '<button type="button" class="gen-at-item" data-at-idx="' + idx + '"><strong>@' + esc(i.title) + '</strong><span>' + esc(i.sub) + '</span></button>';
+    }).join('');
+    menu.querySelectorAll('[data-at-idx]').forEach(function (b) {
+      b.onmousedown = function (e) {
+        e.preventDefault();
+        insertGenRef(n, items[parseInt(b.getAttribute('data-at-idx'), 10)], ta);
+        menu.hidden = true;
+        renderGenPanel();
+        var t2 = $('genPrompt'); if (t2) t2.focus();
+      };
+    });
+  }
+  /* 风格/配色/构图/预设提示词选择器：标签+搜索+预览+取消/确定 */
+  function openGenPicker(kind) {
+    var n = genNodeId ? nodeById(genNodeId) : null; if (!n) return;
+    var mask = $('genPicker'); if (!mask) return;
+    var isPrompt = kind === 'prompt';
+    var items = isPrompt
+      ? PRESET_PROMPTS.map(function (p) { return { id: p.id, cat: p.cat, name: p.title, desc: p.body, frag: p.body, c1: '#F59E0B', c2: '#78350F' }; })
+      : GEN_PRESETS[kind].items;
+    var title = isPrompt ? '预设提示词' : ('选择' + GEN_PRESETS[kind].label);
+    var cats = ['全部'].concat(items.map(function (i) { return i.cat; }).filter(function (c, i, a) { return a.indexOf(c) === i; }));
+    var cur = (!isPrompt && genCfg(n)[kind]) ? genCfg(n)[kind].id : null;
+    var picked = items.filter(function (i) { return i.id === cur; })[0] || items[0];
+    var activeCat = '全部', query = '';
+    mask.hidden = false;
+    function draw() {
+      var list = items.filter(function (i) {
+        return (activeCat === '全部' || i.cat === activeCat) &&
+          (!query || i.name.indexOf(query) >= 0 || i.desc.indexOf(query) >= 0);
+      });
+      mask.innerHTML =
+        '<div class="gen-picker-card" role="dialog" aria-label="' + esc(title) + '">' +
+          '<div class="gen-picker-head"><strong>' + esc(title) + '</strong>' +
+            '<input id="genPickerSearch" class="text-input gen-picker-search" placeholder="搜索" value="' + esc(query) + '"></div>' +
+          '<div class="gen-picker-tabs">' + cats.map(function (c) {
+            return '<button type="button" class="gen-picker-tab' + (c === activeCat ? ' active' : '') + '" data-cat="' + esc(c) + '">' + esc(c) + '</button>';
+          }).join('') + '</div>' +
+          '<div class="gen-picker-preview" style="background:linear-gradient(135deg,' + picked.c1 + ',' + picked.c2 + ')">' +
+            '<div class="gen-picker-preview-txt"><strong>' + esc(picked.name) + '</strong><span>' + esc(picked.desc) + '</span></div></div>' +
+          '<div class="gen-picker-list">' + (list.length ? list.map(function (i) {
+            return '<button type="button" class="gen-picker-item' + (i.id === picked.id ? ' active' : '') + '" data-pick="' + i.id + '">' +
+              '<span class="gen-picker-swatch" style="background:linear-gradient(135deg,' + i.c1 + ',' + i.c2 + ')"></span>' +
+              '<span class="gen-card-txt"><strong>' + esc(i.name) + '</strong><span>' + esc(i.desc) + '</span></span></button>';
+          }).join('') : '<div class="muted-sm" style="padding:12px">没有匹配的预设</div>') + '</div>' +
+          '<div class="gen-picker-foot"><button type="button" class="btn btn-ghost" id="genPickerCancel">取消</button>' +
+            '<button type="button" class="btn btn-brand" id="genPickerOk">确定</button></div>' +
+        '</div>';
+      var search = $('genPickerSearch');
+      search.oninput = function () { query = search.value; var v = search.value; draw(); var s2 = $('genPickerSearch'); s2.focus(); s2.setSelectionRange(v.length, v.length); };
+      mask.querySelectorAll('[data-cat]').forEach(function (b) {
+        b.onclick = function () { activeCat = b.getAttribute('data-cat'); draw(); };
+      });
+      mask.querySelectorAll('[data-pick]').forEach(function (b) {
+        b.onclick = function () { picked = items.filter(function (i) { return i.id === b.getAttribute('data-pick'); })[0]; draw(); };
+      });
+      $('genPickerCancel').onclick = function () { mask.hidden = true; mask.innerHTML = ''; };
+      $('genPickerOk').onclick = function () {
+        mask.hidden = true; mask.innerHTML = '';
+        if (isPrompt) {
+          n.prompt = ((n.prompt || '') + (n.prompt ? ' ' : '') + picked.frag).trim();
+          toast('已插入预设提示词：' + picked.name);
+        } else {
+          genCfg(n)[kind] = { id: picked.id, name: picked.name, frag: picked.frag, c1: picked.c1, c2: picked.c2 };
+          toast('已选' + GEN_PRESETS[kind].label + '：' + picked.name);
+        }
+        renderNodes(); save(); renderGenPanel();
+      };
+    }
+    draw();
+    mask.onclick = function (e) { if (e.target === mask) { mask.hidden = true; mask.innerHTML = ''; } };
+  }
+  function openGenRefPicker() {
+    var n = genNodeId ? nodeById(genNodeId) : null; if (!n) return;
+    var mask = $('genPicker'); if (!mask) return;
+    var items = genRefItems(n);
+    mask.hidden = false;
+    mask.innerHTML =
+      '<div class="gen-picker-card" role="dialog" aria-label="画布参考">' +
+        '<div class="gen-picker-head"><strong>画布参考 · 选择要引用的节点/素材</strong></div>' +
+        '<div class="gen-picker-list">' + (items.length ? items.map(function (i, idx) {
+          return '<button type="button" class="gen-picker-item" data-ref-idx="' + idx + '">' +
+            '<span class="gen-card-txt"><strong>@' + esc(i.title) + '</strong><span>' + esc(i.sub) + '</span></span></button>';
+        }).join('') : '<div class="muted-sm" style="padding:12px">画布上还没有其他节点/素材</div>') + '</div>' +
+        '<div class="gen-picker-foot"><button type="button" class="btn btn-ghost" id="genRefCancel">取消</button></div>' +
+      '</div>';
+    $('genRefCancel').onclick = function () { mask.hidden = true; mask.innerHTML = ''; };
+    mask.querySelectorAll('[data-ref-idx]').forEach(function (b) {
+      b.onclick = function () {
+        mask.hidden = true; mask.innerHTML = '';
+        insertGenRef(n, items[parseInt(b.getAttribute('data-ref-idx'), 10)], null);
+        renderGenPanel();
+      };
+    });
+    mask.onclick = function (e) { if (e.target === mask) { mask.hidden = true; mask.innerHTML = ''; } };
+  }
+  /* 节点左右 + 手柄：引用生成上/下游节点 */
+  function hidePlusMenu() { var m = $('plusMenu'); if (m) { m.hidden = true; m.innerHTML = ''; } }
+  function openPlusMenu(node, side, clientX, clientY) {
+    var menu = $('plusMenu'); if (!menu) return;
+    var wrap = $('canvasWrap'), wr = wrap.getBoundingClientRect();
+    var types = ['text', 'image', 'video', 'audio', 'director'];
+    menu.hidden = false;
+    menu.innerHTML = '<div class="plus-menu-title">' + (side === 'right' ? '引用该节点生成' : '添加上游并连入') + '</div>' +
+      types.map(function (t) {
+        return '<button type="button" class="plus-menu-item" data-plus-type="' + t + '">' + icon(NODE_TYPES[t].icon) +
+          '<span>' + NODE_TYPES[t].name + '节点</span></button>';
+      }).join('');
+    hydrateIcons(menu);
+    var mw = 190, mh = menu.offsetHeight || 240;
+    menu.style.left = clamp(clientX - wr.left + (side === 'right' ? 14 : -mw - 14), 8, Math.max(8, wr.width - mw - 8)) + 'px';
+    menu.style.top = clamp(clientY - wr.top - mh / 2, 8, Math.max(8, wr.height - mh - 8)) + 'px';
+    menu.querySelectorAll('[data-plus-type]').forEach(function (b) {
+      b.onclick = function () {
+        var type = b.getAttribute('data-plus-type');
+        hidePlusMenu();
+        var sp = NODE_TYPES[type];
+        var nn;
+        if (side === 'right') {
+          nn = addNode(type, { x: node.x + node.w + 110, y: node.y + (node.h - sp.h) / 2 });
+          connect(node.id, node.type === 'director' ? 'out-image' : 'out', nn.id, 'in');
+        } else {
+          nn = addNode(type, { x: node.x - sp.w - 110, y: node.y + (node.h - sp.h) / 2 });
+          connect(nn.id, type === 'director' ? 'out-image' : 'out', node.id, 'in');
+        }
+        selectedNodeId = nn.id; selectedEdgeId = null;
+        renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); save();
+        toast('已新建' + sp.name + '节点并连线');
+      };
+    });
+  }
+
   function renderSelectionBar() {
     var bar = $('selectionBar');
     var n = selectedNodeId ? nodeById(selectedNodeId) : null;
+    syncGenPanel(n);
     if (!n && !selectedEdgeId) { bar.hidden = true; return; }
     bar.hidden = false;
     if (selectedEdgeId && !n) {
@@ -1295,8 +1690,12 @@
     var inputs = incomingInputs(nodeId);
     if (n.type === 'compose') { runCompose(n, inputs, opts); return; }
     runningNodes[nodeId] = true; renderNodes();
+    var isGenNode = n.type === 'image' || n.type === 'video';
     var task = { id: uid('t'), boardId: ep().id, nodeId: n.id, nodeType: n.type, title: n.title,
-      prompt: n.prompt, executor: n.executor, inputs: inputs, retryVariable: opts.retryVariable || '' };
+      prompt: isGenNode ? genFullPrompt(n) : n.prompt, executor: n.executor, inputs: inputs, retryVariable: opts.retryVariable || '',
+      preferredModel: isGenNode ? (genModel(n).name + '（' + genModel(n).desc + '）') : '',
+      genParams: isGenNode ? genParamText(n) : '',
+      genRefs: isGenNode ? genCfg(n).refs.map(function (r) { return '@' + r.title; }) : [] };
     var p = (window.Executors && window.Executors.run) ? window.Executors.run(task) : Promise.resolve({ status: 'queued', note: '已生成任务说明', outputs: { text: n.prompt } });
     p.then(function (res) {
       delete runningNodes[nodeId];
@@ -1486,10 +1885,17 @@
   /* ================= 指针与手势（Web + Mobile 触控） ================= */
   var drag = null, pointers = new Map(), pinchPrev = 0;
   vp.addEventListener('pointerdown', function (e) {
-    if (e.target.closest('#dock,#selectionBar,#editPanel,#moreMenu,#minimapWrap')) return;
+    if (e.target.closest('#dock,#selectionBar,#editPanel,#moreMenu,#minimapWrap,#genPanel,#genPicker,#plusMenu')) return;
     $('moreMenu').hidden = true;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
+    var plusEl = e.target.closest('[data-plus]');
+    if (plusEl) {
+      var pNode = nodeById(plusEl.closest('.node').getAttribute('data-node-id'));
+      if (pNode) openPlusMenu(pNode, plusEl.getAttribute('data-plus'), e.clientX, e.clientY);
+      return;
+    }
+    hidePlusMenu();
     var actEl = e.target.closest('[data-act]');
     if (actEl) {
       var nodeEl0 = actEl.closest('.node');
@@ -1557,7 +1963,7 @@
       drag.node.y = Math.round(drag.oy + ny / view.scale);
       var dom = nodesLayer.querySelector('[data-node-id="' + drag.node.id + '"]');
       if (dom) { dom.style.left = drag.node.x + 'px'; dom.style.top = drag.node.y + 'px'; }
-      renderEdges(); drawMinimap();
+      renderEdges(); drawMinimap(); positionGenPanel();
     } else if (drag.kind === 'port') {
       var src = nodeById(drag.nodeId);
       if (src) renderEdges({ from: portPos(src, drag.port), to: screenToWorld(e.clientX, e.clientY) });
@@ -1768,7 +2174,7 @@
       var kind = f.type.indexOf('video') >= 0 ? 'video' : (f.type.indexOf('audio') >= 0 ? 'audio' : 'image');
       if (uploadTargetNodeId) {
         var n = nodeById(uploadTargetNodeId);
-        if (n) { n.output = { kind: kind, value: rd.result }; if (kind === 'image') n.outputImage = rd.result; n.badge = '已上传'; renderNodes(); openEditPanel(n.id); }
+        if (n) { n.output = { kind: kind, value: rd.result }; if (kind === 'image') n.outputImage = rd.result; n.badge = '已上传'; renderNodes(); if (n.type === 'image' || n.type === 'video') { selectedNodeId = n.id; renderSelectionBar(); } else openEditPanel(n.id); }
         uploadTargetNodeId = null;
       } else {
         proj().assets.unshift({ id: uid('a'), kind: kind, isTail: false, name: f.name, from: '本地上传', epName: '共用素材', value: rd.result, createdAt: Date.now() });
@@ -1788,10 +2194,16 @@
 
   /* 键盘快捷键 */
   window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      var gp = $('genPicker');
+      if (gp && !gp.hidden) { gp.hidden = true; gp.innerHTML = ''; return; }
+      hidePlusMenu(); closeEditPanel(); $('moreMenu').hidden = true; closeNewProjectModal();
+      if (genNodeId) { selectedNodeId = null; closeGenPanel(); renderNodes(); renderSelectionBar(); }
+      return;
+    }
     if (e.target.matches('input,textarea,select')) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
-    if (e.key === 'Escape') { closeEditPanel(); $('moreMenu').hidden = true; closeNewProjectModal(); }
   });
   window.addEventListener('resize', function () { applyTransform(); drawMinimap(); });
 
