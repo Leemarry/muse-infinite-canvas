@@ -1308,7 +1308,36 @@
     return { ok: !failed && !!take.output, checks: checks };
   }
 
+  /* ================= 视频规范 ↔ 画布关联（2026-12-22，Nathan 定） =================
+   * 规范空间（slug shi-pin-gui-fan）是说明书，画布是执行：规范每条必须在画布有落点，
+   * 否则两个独立没意义。改规范流程：先改规范空间 → 同步画布代码（本表+注入/清单/预设）
+   * → 部署空间 → 真出片验证 → 回写规范状态（已进画布/待验证/待做）。
+   * 对应表全文见仓库 docs/规范-画布对应表.md；本表供画布内「规范/技能包」页渲染。 */
+  var SPEC_META = {
+    name: '视频规范', version: '2026-12-22', spaceSlug: 'shi-pin-gui-fan',
+    doc: 'docs/规范-画布对应表.md',
+    note: '规范空间看规则，画布里真制作；下面每条规则都已落进画布默认，生成时自动生效。'
+  };
+  var SPEC_MAP = [
+    { group: '动作质量', name: '防果冻（身体结实有重量）', canvas: '节奏预设注入+负面清单，打回分类「果冻」', status: '已进画布·待真出片验证' },
+    { group: '动作质量', name: '防全程慢动作（正常速度为主）', canvas: '动作节奏四档默认正常动作，命中慢镜手动开关默认关', status: '已进画布·待真出片验证' },
+    { group: '动作质量', name: '打击感四格（起势→加速→命中→收势）', canvas: '拆镜每镜四格+受击反应，提示词注入接触点反馈', status: '已进画布·待真出片验证' },
+    { group: '连贯性', name: '轴线/方向不反打', canvas: '拆镜轴线跨镜传递+验收清单项，打回分类「轴线」', status: '已进画布' },
+    { group: '连贯性', name: '首尾帧验收门（通过才抽尾帧接下一镜）', canvas: '验收门状态机，未通过下游锁定，打回下游标过期', status: '已进画布' },
+    { group: '连贯性', name: '状态交接单（位置/朝向/持手/伤势/破坏）', canvas: '拆镜交接行+验收清单项，尾帧接力传递', status: '已进画布' },
+    { group: '模型对齐', name: 'H3/Seedance/Muse 首尾帧与参考图/视频/音频上限', canvas: 'MODEL_CAPS 能力表拦截/降级确认，任务包标注', status: '已进画布' },
+    { group: '打戏', name: '流派打法（仙侠/刀剑/长兵器/远程/机甲/拳脚）', canvas: '流派库自动识别，打斗镜注入打法行', status: '已进画布·待真出片验证' },
+    { group: '打戏', name: '开场钩子（0.5秒交代对手/距离/武器）', canvas: '拆镜首镜钩子行+打戏注入', status: '已进画布' },
+    { group: '打戏', name: '特效分层（普通3层/重击4层/大招5层因果）', canvas: '打戏注入按强度分层，打回分类「特效」', status: '已进画布·待真出片验证' },
+    { group: '打戏', name: '一对多压力接力（不排队送）', canvas: '打戏注入双威胁同框+人数锁定，打回分类「一对多」', status: '已进画布·待真出片验证' },
+    { group: '打戏', name: '场景DNA不穿帮（破坏只增不减）', canvas: '打戏注入+验收清单项', status: '已进画布' },
+    { group: '打戏', name: '轨迹图（站位/人物+摄影机轨迹）', canvas: '目前只有文字轨迹行；轨迹图生图未做', status: '待做（可装 fight-scene-director 补）' },
+    { group: '风格', name: '国风水墨叙事快剪（梁祝式意象蒙太奇）', canvas: '风格预设+示例提示词，选中才注入，与武打快切分开', status: '已进画布·待真出片验证' },
+    { group: '验收', name: '验收清单8项+打回只改1个变量', canvas: '视频面板验收清单与打回分类，经验账本', status: '已进画布' }
+  ];
+
   return {
+    SPEC_META: SPEC_META, SPEC_MAP: SPEC_MAP,
     MODEL_CAPS: MODEL_CAPS, MODEL_ORDER: MODEL_ORDER, MODES: MODES, STATUS: STATUS,
     REJECT_CATS: REJECT_CATS, REF_USES: REF_USES, MAX_AUTO_RERUNS: MAX_AUTO_RERUNS,
     caps: caps, modelList: modelList, modeName: modeName,

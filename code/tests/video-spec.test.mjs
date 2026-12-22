@@ -342,3 +342,17 @@ test('水墨叙事快剪（梁祝式）：一生压缩意象蒙太奇，与武�
   assert.equal(t3.split('压低重心').length - 1, 1);
   assert.match(t3, /打戏导演/); assert.match(t3, /压力接力/);
 });
+
+test('视频规范↔画布对应表：每条有落点、来源指向规范空间', () => {
+  assert.equal(VS.SPEC_META.spaceSlug, 'shi-pin-gui-fan');
+  assert.match(VS.SPEC_META.version, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(VS.SPEC_MAP.length >= 12);
+  for (const r of VS.SPEC_MAP) {
+    assert.ok(r.group && r.name && r.canvas && r.status, JSON.stringify(r));
+  }
+  const names = VS.SPEC_MAP.map(r => r.name).join(' ');
+  for (const k of ['防果冻', '慢动作', '打击感', '首尾帧验收门', '水墨', '验收清单']) assert.ok(names.includes(k), k);
+  // 待做项必须明说，不许假装已落地
+  const todo = VS.SPEC_MAP.filter(r => r.status.startsWith('待做'));
+  assert.ok(todo.some(r => r.name.includes('轨迹图')));
+});

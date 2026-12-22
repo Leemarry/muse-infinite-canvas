@@ -1896,7 +1896,7 @@
   /* A3 选段合成：浏览器真合成（无音轨）/ 不行则任务单兜底，绝不假装 */
   function composeTaskSheet(node, inputs, reason) {
     var sheet = {
-      任务单版本: 1, 标准规范: 'docs/STANDARD.md', 动作: 'compose', 动作说明: '选段合成成片',
+      任务单版本: 1, 标准规范: '视频规范 v2026-12-22（空间 shi-pin-gui-fan）+ docs/规范-画布对应表.md', 动作: 'compose', 动作说明: '选段合成成片',
       项目: proj().name, 分集: ep().name, 节点ID: node.id, 节点标题: node.title,
       提示词: node.prompt || '',
       引用链: inputs.map(function (i) { return '←' + i.role + '·' + i.fromTitle + (i.hasOutput ? '（有成品）' : '（无成品）'); }),
@@ -2083,7 +2083,7 @@
   function dispatchVideoAction(node, action, label) {
     var sheet = {
       任务单版本: 1,
-      标准规范: 'docs/STANDARD.md',
+      标准规范: '视频规范 v2026-12-22（空间 shi-pin-gui-fan）+ docs/规范-画布对应表.md',
       动作: action,
       动作说明: label,
       项目: proj().name,
@@ -3167,7 +3167,7 @@
   /* ================= LibTV 第二批：全部功能菜单（分组 + 禁用原因） ================= */
   function dispatchNodeAction(node, action, label) {
     var sheet = {
-      任务单版本: 1, 标准规范: 'docs/STANDARD.md', 动作: action, 动作说明: label,
+      任务单版本: 1, 标准规范: '视频规范 v2026-12-22（空间 shi-pin-gui-fan）+ docs/规范-画布对应表.md', 动作: action, 动作说明: label,
       项目: proj().name, 分集: ep().name, 节点ID: node.id, 节点类型: node.type, 节点标题: node.title,
       提示词: node.prompt || '',
       引用链: incomingInputs(node.id).map(function (i) { return '←' + i.role + '·' + i.fromTitle; }),
@@ -3806,8 +3806,18 @@
 
   function renderSkillsTab() {
     var box = $('assistantSkillsBody');
+    /* 视频规范落地点（2026-12-22）：规范空间 shi-pin-gui-fan 是说明书，画布是执行，
+       每条规范在画布的落点在此一一对应，生成时自动生效，不是摆设。 */
+    var meta = (VS && VS.SPEC_META) || { name: '视频规范', version: '2026-12-22', spaceSlug: 'shi-pin-gui-fan' };
+    var rows = ((VS && VS.SPEC_MAP) || []).map(function (r) {
+      return '<div class="skill-link-card"><strong>' + esc(r.group) + ' · ' + esc(r.name) + '</strong>' +
+        '<p>画布落点：' + esc(r.canvas) + '</p><p>状态：' + esc(r.status) + '</p></div>';
+    }).join('');
     box.innerHTML =
-      '<div class="assistant-note">仓库内已内置轻量化双轨技能 <code>skills/video-director/</code>（无需手动装重型素材）。如需完整上游技能与 38 案例媒体库，可让 Muse 在环境里执行：</div>' +
+      '<div class="assistant-note"><strong>' + esc(meta.name) + ' v' + esc(meta.version) + '</strong>（来源：规范空间 <code>' + esc(meta.spaceSlug) + '</code>）<br>' +
+      '这里是规范在画布里的落地点：下面每条规则生成时自动生效。改规范先改规范空间，再同步画布、部署、真出片验证、回写状态。</div>' +
+      rows +
+      '<div class="assistant-note">仓库内已内置轻量化双轨技能 <code>skills/video-director/</code>。如需完整上游技能，可让 Muse 在环境里执行：</div>' +
       UPSTREAM_SKILLS.map(function (s) {
         return '<div class="skill-link-card"><strong>' + esc(s.name) + '</strong><p>' + esc(s.desc) + '</p><code class="skill-cmd">' + esc(s.cmd) + '</code></div>';
       }).join('');
