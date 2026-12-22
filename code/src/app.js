@@ -51,7 +51,7 @@
     style: { label: '风格', items: [
       { id: 'st1', cat: '影视', name: '东方暗金写实电影', desc: '暖金逆光 · 体积光 · 胶片颗粒', frag: '东方暗金写实电影质感，暖金逆光穿云体积光，胶片颗粒感', c1: '#78350F', c2: '#F59E0B' },
       { id: 'st2', cat: '影视', name: '青灰冷峻武侠', desc: '低饱和 · 冷光 · 硬朗质感', frag: '青灰冷峻武侠电影质感，低饱和冷光，衣料与兵器质感硬朗', c1: '#164E63', c2: '#67E8F9' },
-      { id: 'st3', cat: '国风', name: '暖纸国风水墨', desc: '宣纸底 · 留白 · 墨色晕染', frag: '暖纸国风水墨风，宣纸质感底，墨色晕染与大面积留白', c1: '#F5E6C8', c2: '#8A5A2B' },
+      { id: 'st3', cat: '国风叙事', name: '国风水墨叙事快剪', desc: '一生压缩 · 意象转场 · 朱红贯穿', frag: '国风水墨叙事快剪：木版年画+老国漫水墨，粗黑墨线，宣纸纹理，朱红/靛蓝/赭黄/墨绿平涂色块，朱红色贯穿全片作情感线索', c1: '#F5EFE0', c2: '#B91C1C' },
       { id: 'st4', cat: '影视', name: '赛博霓虹夜景', desc: '霓虹反射 · 雨夜街道', frag: '赛博霓虹夜景，湿润地面反射霓虹光，雨雾氛围', c1: '#1E1B4B', c2: '#EC4899' },
       { id: 'st5', cat: '动漫', name: '日系清新动画', desc: '明亮通透 · 干净线条', frag: '日系清新动画风，明亮通透色彩，干净线条与柔和阴影', c1: '#7DD3FC', c2: '#FDE68A' },
       { id: 'st6', cat: '纪实', name: '复古胶片纪实', desc: '褪色暖调 · 生活气息', frag: '复古胶片纪实风，轻微褪色暖调，自然光与生活气息', c1: '#92400E', c2: '#FCD34D' }
@@ -80,7 +80,8 @@
     { id: 'p2', cat: '三视图',   title: '角色标准三视图基准', body: '纯浅灰背景角色设定三视图（正面、侧面、背面），同比例站立，面部与发型五官清晰一致，服装纹理与配饰完整，无文字无水印，作为后续全剧唯一参考基准。' },
     { id: 'p3', cat: '武打',     title: '起势→接触→落点快切', body: '动作起势：压低重心右脚蹬地蓄力；接触瞬间：横扫击中格挡兵器火星四溅并微震；落点收势：借反冲后滑半步稳住。2.0秒快切，手持跟拍甩镜，禁止慢悠悠站桩对挥。' },
     { id: 'p4', cat: '风景意境', title: '六段式空镜慢推', body: '【主体】清晨冷杉山谷与薄雾【光影】低角度暖金晨光穿云柱【景别】远景→中景【运镜】24mm 缓慢稳定前推【节奏】6秒舒缓呼吸感【约束】写实光影无字幕无水印。' },
-    { id: 'p5', cat: '衔接',     title: '尾帧接首帧连续镜头', body: '严格延续上一镜尾帧的人物位置、朝向、持物与光影色温，动作自然衔接无跳切，镜头平滑过渡，5秒，16:9，无文字水印。' }
+    { id: 'p5', cat: '衔接',     title: '尾帧接首帧连续镜头', body: '严格延续上一镜尾帧的人物位置、朝向、持物与光影色温，动作自然衔接无跳切，镜头平滑过渡，5秒，16:9，无文字水印。' },
+    { id: 'p6', cat: '水墨叙事', title: '水墨叙事快剪·一生蒙太奇示例', body: '国风水墨叙事快剪，木版年画+老国漫水墨，粗黑墨线，宣纸纹理，朱红/靛蓝/赭黄/墨绿平涂，朱红贯穿。10秒意象蒙太奇，音乐节拍切镜，一镜一个动作结束在完成态：红盖头下新娘静坐烛光摇曳（2秒）→意象转场铜镜前少女整理幞头抬眼微笑（2秒）→竹林间二人轻跃追逐衣袂飞扬（2秒）→朱红大门紧闭门环轻晃（2秒）→山巅红衣化作双蝶飞向青绿群山（2秒）。缓推横移不乱摇，无台词，无字幕无水印。' }
   ];
 
   var DEFAULT_LESSONS = [
@@ -4213,6 +4214,7 @@
         '<br>轴线：' + esc(s.screen_left) + '在左 / ' + esc(s.screen_right) + '在右，' +
         esc(s.facing) + '，方向' + esc(s.motion_direction) +
         (s.fight_style ? '<br>流派：' + esc(s.fight_style) + ' · ' + esc(s.vfx) : '') +
+        (s.ink ? '<br>水墨叙事快剪：意象转场、朱红贯穿、音乐节拍切镜（与武打快切分开）' : '') +
         (s.hook ? '<br>' + esc(s.hook) : '') +
         (s.crowd_rule ? '<br>' + esc(s.crowd_rule) : '') +
         (s.trajectory ? '<br>' + esc(s.trajectory) + '<br>' + esc(s.state_handoff) : '') +
@@ -4263,13 +4265,16 @@
           linkMode: prevVid ? 'tail' : 'anchor',
           dependsOnNodeId: prevVid ? prevVid.id : null
         }, vidN, proj().ratio);
-        vidN.config.gen.promptSrc.scene = shot.desc;
+        /* scene 只放本镜节拍（desc 全文在脚本节点），避免四格/打戏规则在导出提示词里重复注入稀释 */
+        vidN.config.gen.promptSrc.scene = shot.beat || shot.desc;
         vidN.config.gen.promptSrc.beats = shot.start_pose + '；' + shot.accelerate + '；' +
           shot.impact + '；' + shot.receiver_reaction + '；' + shot.end_pose;
         vidN.config.gen.promptSrc.limits = '轴线：' + shot.screen_left + '画面左侧、' +
           shot.screen_right + '右侧，' + shot.facing + '，运动方向' + shot.motion_direction +
-          '；一镜一个主动作；end_pose：' + shot.end_pose +
-          (shot.state_handoff ? '；' + shot.state_handoff + '；场景DNA/破坏状态跨镜不变' : '');
+          '；一镜一个主动作' +
+          (shot.crowd_rule ? '；' + shot.crowd_rule : '') +
+          (shot.vfx && shot.vfx.indexOf('5层') >= 0 ? '；大招' : '');
+        if (shot.ink && VS.INK_FRAG) vidN.config.gen.promptSrc.styleFrag = VS.INK_FRAG;
       }
       ep().nodes.push(scriptN, imgN, vidN);
       ep().edges.push(makeEdge(scriptN.id, 'out', imgN.id, 'in', '脚本', 'edge-text'));

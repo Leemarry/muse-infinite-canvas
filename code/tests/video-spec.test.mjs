@@ -294,9 +294,9 @@ test('打戏全家桶补齐：流派/钩子/特效分层/压力接力/场景DNA/
   g.promptSrc.scene = '主角被三人围攻，挥剑格挡后放出大招击退众人';
   const v = VS.validateGen({ gen: g, slots: VS.deriveSlots([inp('首帧','a')]) });
   const c = VS.convertPrompt({ gen: g, effective: v.effective });
-  assert.match(c.text, /开场0\.5秒/); assert.match(c.text, /特效分5层/);
+  assert.match(c.text, /开场0\.5秒/); assert.match(c.text, /特效5层/);
   assert.match(c.text, /压力接力/); assert.match(c.text, /场景DNA/);
-  assert.match(c.text, /状态交接/); assert.match(c.text, /命中瞬间用中景/);
+  assert.match(c.text, /尾帧交接/); assert.match(c.text, /命中中景保接触点/);
   const shots = VS.planShots('悟空金箍棒横扫天兵，震退前排，稳落中轴收势',
     { count: 3, pace: 'combat', track: 'story' });
   assert.equal(shots[0].fight_style, '仙侠法术');
@@ -308,4 +308,37 @@ test('打戏全家桶补齐：流派/钩子/特效分层/压力接力/场景DNA/
   gd.promptSrc.scene = '女主推门看雨';
   const vd = VS.validateGen({ gen: gd, slots: VS.deriveSlots([inp('首帧','a')]) });
   assert.ok(!VS.convertPrompt({ gen: gd, effective: vd.effective }).text.includes('打戏导演'));
+});
+
+test('水墨叙事快剪（梁祝式）：一生压缩意象蒙太奇，与武打快切分开，默认不强制', () => {
+  const g = gen('seedance-2.0', { pace: 'normal' });
+  g.promptSrc.scene = '红盖头下新娘静坐，烛光摇曳';
+  g.promptSrc.styleFrag = VS.INK_FRAG;
+  const v = VS.validateGen({ gen: g, slots: VS.deriveSlots([inp('首帧','a')]) });
+  const c = VS.convertPrompt({ gen: g, effective: v.effective });
+  assert.match(c.text, /【水墨叙事快剪】/); assert.match(c.text, /意象蒙太奇/);
+  assert.match(c.text, /朱红/); assert.match(c.text, /音乐节拍切镜/);
+  assert.match(c.text, /结束在完成态/); assert.ok(!c.text.includes('打戏导演'));
+  // 水墨不是武打流派：打戏识别不被水墨劫持
+  assert.equal(VS.detectFightStyle('水墨剑客挥剑横斩').name, '刀剑兵器');
+  const shots = VS.planShots('水墨叙事：红盖头静坐，铜镜微笑，竹林追逐，朱门紧闭，化蝶远去',
+    { count: 5, pace: 'normal', track: 'story' });
+  assert.equal(shots[0].ink, true); assert.match(shots[0].desc, /水墨叙事快剪/);
+  // 没选水墨不注入
+  const g2 = gen('seedance-2.0', { pace: 'normal' });
+  g2.promptSrc.scene = '新娘静坐';
+  const v2 = VS.validateGen({ gen: g2, slots: VS.deriveSlots([inp('首帧','a')]) });
+  assert.ok(!VS.convertPrompt({ gen: g2, effective: v2.effective }).text.includes('水墨叙事快剪'));
+  // 铺画布口径导出长度收紧：打戏全注入仍 <900 字且四格只出现一次
+  const sh = VS.planShots('悟空跃过南天门，金箍棒横扫震退三名天兵，稳落石门中轴收势',
+    { count: 3, pace: 'combat', track: 'story' })[0];
+  const g3 = gen('h3-fl2va', { pace: 'combat', durationSec: sh.durationSec });
+  g3.promptSrc.scene = sh.beat;
+  g3.promptSrc.beats = [sh.start_pose, sh.accelerate, sh.impact, sh.receiver_reaction, sh.end_pose].join('；');
+  g3.promptSrc.limits = '轴线左→右；一镜一个主动作；' + sh.crowd_rule;
+  const v3 = VS.validateGen({ gen: g3, slots: VS.deriveSlots([]) });
+  const t3 = VS.convertPrompt({ gen: g3, effective: v3.effective, styleContract: '东方暗金写实电影' }).text;
+  assert.ok(t3.length < 900, '导出字数 ' + t3.length);
+  assert.equal(t3.split('压低重心').length - 1, 1);
+  assert.match(t3, /打戏导演/); assert.match(t3, /压力接力/);
 });
