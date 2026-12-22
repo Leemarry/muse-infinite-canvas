@@ -769,7 +769,7 @@
     if (!t) return;
     t.textContent = msg; t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.hidden = true; }, 2600);
+    toastTimer = setTimeout(function () { t.hidden = true; }, Math.min(2400, 1400 + msg.length * 28));
   }
 
   /* ================= 主题 ================= */
@@ -3458,6 +3458,98 @@
 
   /* ================= 侧栏抽屉 / 工具坞 / 顶栏绑定 ================= */
   function isMobile() { return window.innerWidth <= 760; }
+
+  /* ---- 自定义选择器：全站不用原生 select 下拉（移动端深色大块丑） ---- */
+  var sheetEl = null;
+  function closeSheet() { if (sheetEl) { sheetEl.remove(); sheetEl = null; } }
+  function openSheet(title, items, onPick) {
+    closeSheet();
+    sheetEl = document.createElement('div');
+    sheetEl.className = 'pick-mask';
+    sheetEl.innerHTML = '<div class="pick-sheet" role="dialog" aria-label="' + esc(title) + '">' +
+      '<div class="pick-head"><strong>' + esc(title) + '</strong>' +
+      '<button type="button" class="pick-close" aria-label="关闭">' + icon('x') + '</button></div>' +
+      '<div class="pick-list">' + items.map(function (it, i) {
+        return '<button type="button" class="pick-item' + (it.active ? ' active' : '') + '" data-pick="' + i + '">' +
+          '<span class="pick-item-main"><span class="pick-item-title">' + esc(it.title) + '</span>' +
+          (it.sub ? '<span class="pick-item-sub">' + esc(it.sub) + '</span>' : '') + '</span>' +
+          (it.active ? '<span class="pick-check">' + icon('check') + '</span>' : '') + '</button>';
+      }).join('') + '</div></div>';
+    document.body.appendChild(sheetEl);
+    hydrateIcons(sheetEl);
+    sheetEl.addEventListener('pointerdown', function (e) { if (e.target === sheetEl) closeSheet(); });
+    sheetEl.querySelector('.pick-close').onclick = closeSheet;
+    sheetEl.querySelectorAll('[data-pick]').forEach(function (b) {
+      b.onclick = function () { var it = items[+b.getAttribute('data-pick')]; closeSheet(); onPick(it); };
+    });
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
+
+  /* 分集选择：自定义底部小抽屉，当前集打勾，点外关闭 */
+  function openEpisodePicker() {
+    var p = proj(), active = ep();
+    var items = p.episodes.map(function (item) {
+      return { id: item.id, title: item.name, sub: item.nodes.length + ' 节点 · ' + (item.sub || '分集画布'), active: item.id === active.id };
+    });
+    items.push({ id: '__new', title: '＋ 新建一集画布', sub: '', active: false });
+    openSheet('切换分集', items, function (it) {
+      if (it.id === '__new') { $('newEpBtn').click(); return; }
+      if (it.id === active.id) return;
+      p.activeEpisodeId = it.id; selectedNodeId = null; selectedEdgeId = null; closeEditPanel();
+      closeMobileDrawer();
+      if (state.viewMode !== 'canvas') showView('canvas'); else { renderWorkspace(); fitAll(); }
+      save();
+    });
+  }
+
+  /* 原生 select 全部换自定义按钮+小抽屉，值与 change 事件照常同步 */
+  function enhanceSelect(sel) {
+    if (sel.dataset.csDone) return;
+    sel.dataset.csDone = '1';
+    sel.classList.add('cs-hidden');
+    sel.setAttribute('aria-hidden', 'true'); sel.tabIndex = -1;
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'cs-btn';
+    function syncLabel() {
+      var o = sel.options[sel.selectedIndex];
+      btn.innerHTML = '<span class="cs-btn-label">' + esc(o ? o.textContent : '') + '</span><span class="cs-btn-arrow">▾</span>';
+    }
+    syncLabel();
+    sel.parentNode.insertBefore(btn, sel.nextSibling);
+    sel.addEventListener('change', syncLabel);
+    btn.onclick = function (e) {
+      e.stopPropagation();
+      var items = Array.prototype.map.call(sel.options, function (o) {
+        return { value: o.value, title: o.textContent, active: o.value === sel.value };
+      });
+      var lab = sel.closest('div') && sel.closest('div').querySelector('.field-label');
+      openSheet(lab ? lab.textContent : '请选择', items, function (it) {
+        if (sel.value !== it.value) {
+          sel.value = it.value;
+          sel.dispatchEvent(new Event('input', { bubbles: true }));
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        syncLabel();
+      });
+    };
+  }
+  function enhanceAllSelects(root) {
+    (root || document).querySelectorAll('select.select-input, .input-role-row select, select.vs-refuse').forEach(enhanceSelect);
+  }
+  enhanceAllSelects(document);
+  var csTimer = 0;
+  new MutationObserver(function () {
+    clearTimeout(csTimer);
+    csTimer = setTimeout(function () { enhanceAllSelects(document); }, 60);
+  }).observe(document.body, { childList: true, subtree: true });
+
+  /* 导演助手：点面板外关闭（移动端） */
+  document.addEventListener('pointerdown', function (e) {
+    var panel = $('assistantPanel');
+    if (!panel || !panel.classList.contains('open')) return;
+    if (panel.contains(e.target) || e.target.closest('#assistantTopBtn,#homeSkillsBtn')) return;
+    panel.classList.remove('open');
+  });
   function closeMobileDrawer() { $('leftPanel').classList.remove('mobile-open'); $('drawerBackdrop').hidden = true; }
   $('sidebarToggleBtn').onclick = function () {
     if (isMobile()) {
@@ -3470,7 +3562,7 @@
   };
   $('sidebarCloseBtn').onclick = $('drawerBackdrop').onclick = closeMobileDrawer;
   $('brandHomeBtn').onclick = $('backHomeBtn').onclick = function () { closeMobileDrawer(); showView('home'); };
-  $('crumbEpisodeBtn').onclick = function () { if (isMobile()) { $('leftPanel').classList.add('mobile-open'); $('drawerBackdrop').hidden = false; } else showView('canvas'); };
+  $('crumbEpisodeBtn').onclick = openEpisodePicker;
   $('assetsTopBtn').onclick = function () { showView('assets'); };
   $('assetsBackCanvasBtn').onclick = function () { showView('canvas'); };
   $('assetsUploadBtn').onclick = function () { uploadTargetNodeId = null; $('globalFileInput').click(); };

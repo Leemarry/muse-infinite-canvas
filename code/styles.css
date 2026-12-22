@@ -1164,3 +1164,96 @@ button:active,.dock-btn:active,.gen-card:active,.gen-tool:active,.plus-menu-item
   .sel-grid::-webkit-scrollbar{display:none}
   .selection-bar .sel-act{flex:none;width:64px}
 }
+
+/* ================= 移动端修复2（2026-12-22 Nathan真机：顶栏图标晃/分集原生下拉丑/助手粗笨/toast盖按钮） ================= */
+/* 顶栏防晃：所有控件固定尺寸、选中/悬停不改变布局、顶栏隔离重排 */
+.topbar{contain:layout paint;transform:translateZ(0)}
+.topbar *{transition:none !important;animation:none !important}
+.topbar-left,.top-actions{flex:none}
+.topbar .icon-btn{flex:none;width:36px;height:36px;min-width:36px;min-height:36px;padding:0}
+.topbar [data-icon]{flex:none;width:19px;height:19px}
+.topbar [data-icon] svg{width:19px;height:19px;flex:none}
+#directorTopBtn{flex:none;box-sizing:border-box}
+#assistantTopBtn{flex:none;box-sizing:border-box}
+.crumb-ep{flex:none;box-sizing:border-box;text-align:center}
+.zoom-pill-mobile{display:none !important}/* 缩放胶囊全端不用，桌面用顶栏缩放框、移动双指 */
+
+/* 自定义选择抽屉（分集/所有下拉统一） */
+.pick-mask{position:fixed;inset:0;z-index:130;background:rgba(30,22,14,.32);display:flex;align-items:flex-end;justify-content:center}
+.pick-sheet{width:min(430px,calc(100% - 16px));margin-bottom:calc(8px + env(safe-area-inset-bottom));
+  background:var(--surface);border-radius:18px;box-shadow:var(--shadow-lg);padding:6px 8px 10px;
+  max-height:62dvh;display:flex;flex-direction:column}
+.pick-head{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 6px}
+.pick-head strong{font-size:13.5px;font-weight:700}
+.pick-close{width:32px;height:32px;min-height:32px;border-radius:50%;background:var(--inner);color:var(--muted);
+  display:inline-flex;align-items:center;justify-content:center;flex:none}
+.pick-close [data-icon] svg{width:15px;height:15px}
+.pick-list{overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:2px}
+.pick-item{display:flex;align-items:center;gap:8px;width:100%;min-height:46px;padding:8px 10px;border-radius:12px;text-align:left}
+.pick-item:active,.pick-item:hover{background:var(--inner)}
+.pick-item.active{background:var(--brand-soft)}
+.pick-item-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.pick-item-title{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-item.active .pick-item-title{color:var(--brand);font-weight:700}
+.pick-item-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-check{flex:none;color:var(--brand);display:inline-flex}
+.pick-check [data-icon] svg{width:17px;height:17px}
+@media (min-width:769px){.pick-mask{align-items:center}.pick-sheet{margin-bottom:0}}
+
+/* 自定义下拉按钮（替代原生select） */
+.cs-hidden{display:none !important}
+.cs-btn{display:inline-flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 10px;
+  border-radius:10px;background:var(--inner);border:1px solid color-mix(in srgb,var(--border) 60%,transparent);
+  font-size:12.5px;font-weight:600;color:var(--text);text-align:left}
+.cs-btn-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cs-btn-arrow{flex:none;color:var(--muted);font-size:11px}
+.input-role-row .cs-btn{width:auto;min-height:28px;padding:3px 8px;font-size:12px;border-radius:8px}
+.vs-refuse + .cs-btn{width:auto;min-height:26px;padding:2px 8px;font-size:11.5px;border-radius:99px;border:none;background:var(--surface)}
+select{appearance:none;-webkit-appearance:none}
+
+/* toast：小、靠上、避开底部生成栏 */
+.toast{top:10px;max-width:min(78%,420px);padding:6px 12px;font-size:12px;font-weight:600;
+  border-radius:99px;line-height:1.4;opacity:.96}
+
+@media (max-width:768px){
+  /* 顶栏每格固定宽，文字变化不挤动图标 */
+  .topbar{height:50px;padding:0 8px;gap:4px;overflow:hidden}
+  .topbar-left{gap:4px;min-width:0}
+  #sidebarToggleBtn{width:36px}
+  .crumb-ep{width:122px;max-width:122px;height:34px;min-height:34px;padding:0 8px;font-size:12.5px;
+    display:inline-flex;align-items:center;justify-content:center}
+  #directorTopBtn{width:96px;height:34px;min-height:34px;padding:0 6px;font-size:12px;justify-content:center}
+  #themeBtn{width:36px}
+  #assistantTopBtn{width:36px;height:36px;min-height:36px}
+  .dock [data-icon]{flex:none}
+  .dock-btn{box-sizing:border-box}
+
+  /* Muse导演助手：底部小抽屉，紧凑细腻，能关、内滚 */
+  .assistant-panel{left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));width:auto;
+    height:auto;max-height:min(72dvh,560px);border-radius:18px;border:1px solid color-mix(in srgb,var(--border) 55%,transparent);
+    box-shadow:var(--shadow-lg);overflow:hidden}
+  .assistant-head{padding:10px 14px 6px;border-bottom:none}
+  .assistant-title{font-size:13.5px}
+  .assistant-head .icon-btn{width:32px;height:32px;min-width:32px;min-height:32px;border-radius:50%;background:var(--inner)}
+  .assistant-tabs{padding:2px 12px 0;gap:4px}
+  .as-tab{height:28px;min-height:28px;border-radius:99px;font-size:11.5px}
+  .assistant-body{padding:10px 14px 14px}
+  .assistant-note{font-size:11.5px;line-height:1.5;padding:8px 10px;border:none;border-radius:10px;margin-bottom:8px;
+    display:block;max-height:46px;overflow:hidden}
+  .assistant-panel .field-label{font-size:11px;margin:8px 0 4px}
+  .assistant-panel .seg-btn{height:30px;min-height:30px;border:none;border-radius:99px;font-size:11.5px}
+  .assistant-panel #ideaInput{height:66px;min-height:66px;padding:8px 10px;font-size:12.5px;border-radius:10px;resize:none}
+  .assistant-panel .edit-grid{grid-template-columns:1fr 1fr;gap:0 10px}
+  .assistant-panel .cs-btn{min-height:32px;font-size:12px}
+  .assistant-actions{margin-top:10px;gap:8px}
+  .assistant-actions .btn{height:36px;min-height:36px;border-radius:10px;font-size:12.5px}
+
+  /* 弹窗移动端底部小抽屉化 */
+  .modal-mask{align-items:flex-end;padding:8px}
+  .modal-card{max-height:78dvh;border-radius:18px}
+  .modal-head{padding:12px 16px 8px;border-bottom:none}
+  .modal-body{padding:8px 16px}
+  .modal-foot{padding:10px 16px calc(12px + env(safe-area-inset-bottom));border-top:none}
+  .track-picker{grid-template-columns:1fr 1fr;gap:8px}
+  .track-card{border:none;padding:10px}
+}
