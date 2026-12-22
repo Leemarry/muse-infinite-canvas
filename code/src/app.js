@@ -4212,6 +4212,10 @@
         esc(s.impact) + '<br>' + esc(s.receiver_reaction) + '<br>' + esc(s.end_pose) +
         '<br>轴线：' + esc(s.screen_left) + '在左 / ' + esc(s.screen_right) + '在右，' +
         esc(s.facing) + '，方向' + esc(s.motion_direction) +
+        (s.fight_style ? '<br>流派：' + esc(s.fight_style) + ' · ' + esc(s.vfx) : '') +
+        (s.hook ? '<br>' + esc(s.hook) : '') +
+        (s.crowd_rule ? '<br>' + esc(s.crowd_rule) : '') +
+        (s.trajectory ? '<br>' + esc(s.trajectory) + '<br>' + esc(s.state_handoff) : '') +
         (s.splitHint ? '<br><strong>' + esc(s.splitHint) + '</strong>' : '') + '</div>' +
         '<textarea class="shot-edit" data-shot-idx="' + idx + '" rows="3" title="可编辑本镜描述">' +
         esc(s.desc) + '</textarea></div>';
@@ -4264,7 +4268,8 @@
           shot.impact + '；' + shot.receiver_reaction + '；' + shot.end_pose;
         vidN.config.gen.promptSrc.limits = '轴线：' + shot.screen_left + '画面左侧、' +
           shot.screen_right + '右侧，' + shot.facing + '，运动方向' + shot.motion_direction +
-          '；一镜一个主动作；end_pose：' + shot.end_pose;
+          '；一镜一个主动作；end_pose：' + shot.end_pose +
+          (shot.state_handoff ? '；' + shot.state_handoff + '；场景DNA/破坏状态跨镜不变' : '');
       }
       ep().nodes.push(scriptN, imgN, vidN);
       ep().edges.push(makeEdge(scriptN.id, 'out', imgN.id, 'in', '脚本', 'edge-text'));

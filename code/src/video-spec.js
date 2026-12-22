@@ -157,6 +157,8 @@
     slowmo: '慢动作拖沓/站桩对挥：只改时长与节奏——压到武打档1.5–2.5s、全程正常速度',
     noimpact: '打空气/无打击感：只改接触点——真碰到+受击后滑半步+火花尘环+命中声对齐',
     axis: '轴线/方向反打：只改站位锁定——左右站位与运动方向跨镜不变',
+    vfx: '特效糊/大招无因果：只改特效层级——普通命中3层、重击4层、大招5层且离手→穿越→被挡→改变状态',
+    crowd: '一对多排队送/人数乱：只改压力接力——始终一人压上、其余压缩空间，双威胁同框，人数锁定',
     other: '其他：看备注'
   };
   var REF_USES = {
@@ -197,6 +199,8 @@
     { id: 'tail-pose', label: '尾帧收势停住', hint: '收势完成态清晰，可作下一镜首帧' },
     { id: 'axis', label: '轴线方向不反打', hint: '左右站位、面朝方向、运动方向跨镜一致' },
     { id: 'identity', label: '身份/人数/肢体/道具', hint: '脸、发型、服装、人数、手部、道具特征与位置不变' },
+    { id: 'scene-dna', label: '场景DNA不穿帮', hint: '地标/光源方向/地面破坏状态跨镜一致，破坏只增不减' },
+    { id: 'state-handoff', label: '状态交接单齐', hint: '尾帧位置/朝向/持手武器/伤势/破坏程度可直接接下一镜' },
     { id: 'params', label: '参数核对', hint: '时长/画幅/模型档位与任务包一致，声音与命中帧对齐' }
   ];
   function paceOf(gen) {
@@ -212,6 +216,53 @@
   function suggestPace(text, track) {
     if (track === 'art') return 'drama';
     return combatScore(text) >= 2 ? 'combat' : 'normal';
+  }
+
+  /* 打戏全家桶对照补齐（2026-12-22）：流派/开场钩子/特效分层/一对多压力/场景DNA/状态交接。
+   * 方法借鉴公开 skill 思路自写（seedance-fight-scenes 的2秒钩子与流派、silver 的压力接力与特效分层、
+   * fight-scene-director 的轨迹站位），未复制原文、未安装外部 skill。 */
+  var FIGHT_STYLES = [
+    { id: 'xianxia', name: '仙侠法术', keys: ['仙', '法术', '御剑', '灵力', '剑气', '阵法', '飞升', '天兵', '悟空', '金箍棒'],
+      line: '仙侠打法：法术/剑气必须有来源与轨迹（起手结印或兵器蓄光→离体穿越→命中改变状态），衣袂发丝受气浪方向一致，禁止无来源满屏光污染' },
+    { id: 'sword', name: '刀剑兵器', keys: ['剑', '刀', '斩', '劈', '刺', '格挡'],
+      line: '兵器打法：写清持手、刃口朝向、挥砍弧线与格挡角度，碰撞火花沿接触点迸开，兵器反弹回收势，禁止兵器穿体/换手' },
+    { id: 'staff', name: '长兵器', keys: ['枪', '棍', '棒', '矛', '戟', '横扫'],
+      line: '长兵器打法：双手握点与力臂清楚，横扫带身体旋转与步法跟进，杆身弯曲回弹有重量，禁止杆身橡皮弯折' },
+    { id: 'ranged', name: '远程射击', keys: ['射', '箭', '枪击', '炮', '狙'],
+      line: '远程打法：瞄准线、弹道/箭道、命中点三点一线，射手有后坐与呼吸停顿，禁止弹道拐弯打空气' },
+    { id: 'mecha', name: '机甲怪兽', keys: ['机甲', '怪兽', '巨兽', '机器人', '高达'],
+      line: '重型打法：每一步地面震动尘土扬起，关节液压迟滞与金属摩擦声，动作慢半拍但力量大，禁止轻飘如纸' },
+    { id: 'unarmed', name: '拳脚格斗', keys: ['拳', '掌', '踢', '腿', '摔', '擒', '肘', '膝'],
+      line: '拳脚打法：步法先行、髋部旋转发力、接触点与受击部位对准，组合拳每一下都有落点与回收，禁止手脚穿模' }
+  ];
+  function detectFightStyle(text) {
+    var t = String(text || '');
+    for (var i = 0; i < FIGHT_STYLES.length; i++) {
+      var st = FIGHT_STYLES[i];
+      for (var k = 0; k < st.keys.length; k++) if (t.indexOf(st.keys[k]) >= 0) return st;
+    }
+    return null;
+  }
+  function isCrowdFight(text) {
+    return /一对多|围攻|群战|众人|三人|四人|五人|天兵|士兵|群|围住|包围/.test(String(text || ''));
+  }
+  function isUltimate(text) { return /大招|绝招|必杀|爆发|终极|全力一击/.test(String(text || '')); }
+  /* 打戏注入行：仅打斗镜生效（武打/命中档或打斗动词够多），文戏不套 */
+  function fightInjectLine(gen, text) {
+    var pace = paceOf(gen);
+    var t = String(text || '');
+    if (!(pace.id === 'combat' || pace.id === 'impact' || combatScore(t) >= 3)) return '';
+    var style = detectFightStyle(t);
+    var parts = ['【打戏导演】开场0.5秒交代谁打谁、双方距离与武器，不站桩酝酿、不空镜开场'];
+    if (style) parts.push(style.line);
+    parts.push('运镜保可读：命中瞬间用中景/全景保接触点入画，特写只给起势/握柄/眼神，峰值不乱摇，一镜一个运镜');
+    parts.push(isUltimate(t)
+      ? '特效分5层：起手蓄光→离手穿越→途中被挡/擦碰→命中爆发→状态改变（击退/倒地/崩裂），大招必须改变对手最终状态'
+      : '特效分层：普通命中3层（接触闪光+尘屑/火花+衣摆甩动），重击加第4层地面/环境破坏，禁止特效糊成一团');
+    if (isCrowdFight(t)) parts.push('一对多压力接力：敌人不排队送，始终一人压上、其余两人压缩主角空间，前8秒至少3个双威胁同框构图，人数全程锁定');
+    parts.push('场景DNA锁定：地标位置、光源方向、地面/建筑破坏状态跨镜一致，破坏只增不减不自动复原');
+    parts.push('状态交接：尾帧写清位置/朝向/持手武器/伤势/破坏程度，下一镜从此状态直接续打');
+    return parts.join('。') + '。';
   }
   function emptyWordHits(text) {
     var t = String(text || '');
@@ -229,14 +280,15 @@
     return Math.round(sec * 10) / 10;
   }
   /* 动作质量注入行：每档绑定速度配比/反馈句/负面清单 + 连贯锁定行 */
-  function paceInjectLine(gen, styleContract) {
+  function paceInjectLine(gen, styleContract, text) {
     var pace = paceOf(gen);
     var lock = '锁定：同一人物脸/发型/服装、人数、道具特征与位置、场景光线全程不变；' +
       '身份参考回基准图（不逐代传）、角色卡描述逐字复用' +
       (styleContract ? '；风格契约全片一句：' + styleContract : '') +
       '；尾帧收势停住作下一镜首帧，动作方向跨镜延续';
+    var fight = fightInjectLine(gen, text || '');
     return '【动作质量·' + pace.name + '】' + pace.speed + '。' + pace.feedback + '。' + lock +
-      '。禁止：' + pace.negative + '。';
+      '。禁止：' + pace.negative + '。' + (fight ? fight : '');
   }
   /* 导演助手拆镜：按节拍拆句（不整句复读）、每镜四格+end_pose+受击反应+轴线方向跨镜传递 */
   function planShots(idea, opts) {
@@ -258,6 +310,9 @@
     var lensList = track === 'art' ? ['24mm 远景', '35mm 全景', '50mm 中景', '85mm 局部']
       : ['28mm 全景', '35mm 中景', '50mm 近景', '24mm 跟拍'];
     var isCombat = paceId === 'combat' || paceId === 'impact';
+    var fightStyle = isCombat ? detectFightStyle(clean) : null;
+    var crowd = isCombat && isCrowdFight(clean);
+    var ultimate = isCombat && isUltimate(clean);
     var shots = [];
     for (var i = 0; i < count; i++) {
       /* 节拍分配：子句轮流归镜，每镜只拿自己的节拍，不复读整句 */
@@ -291,10 +346,22 @@
         facing: '主角面朝右' + (isCombat ? '、对手面朝左' : ''),
         motion_direction: '左→右（跨镜不变，不越轴）',
         splitHint: verbCount > 3 ? '本镜动作动词偏多（一镜一个主动作），建议拆镜' : '',
+        fight_style: fightStyle ? fightStyle.name : '',
+        hook: (isCombat && i === 0) ? '开场钩子：0.5秒交代对手/距离/武器，直接进动作不站桩' : '',
+        camera_rule: isCombat ? '命中用中景保接触点入画，特写只给起势，峰值不乱摇' : '',
+        vfx: isCombat ? (ultimate ? '特效5层：蓄光→离手→被挡→爆发→状态改变' : '特效3层：接触闪光+尘屑火花+衣摆甩动') : '',
+        crowd_rule: crowd ? '一对多压力接力：不排队送，双威胁同框，人数锁定' : '',
+        trajectory: isCombat ? '轨迹：主角左起势→中轴命中→对手右后滑半步，主角收势停中轴' : '',
+        state_handoff: isCombat ? '交接：尾帧位置/朝向/持手武器/伤势/破坏程度传下一镜' : '',
         desc: (i > 0 ? '承接镜' + i + '尾帧（位置/朝向/光影不变）。' : '') + beatText +
           '。' + startPose + '；' + accelerate + '；' + impact + '；' + receiver + '；' + endPose +
           '。轴线：主角在画面左侧面朝右' + (isCombat ? '、对手在右侧面朝左' : '') +
-          '，运动方向左→右跨镜不变。'
+          '，运动方向左→右跨镜不变。' +
+          (isCombat ? (fightStyle ? '流派：' + fightStyle.name + '。' : '') +
+            (i === 0 ? '开场0.5秒交代对手距离武器。' : '') +
+            '命中中景保接触点，特效' + (ultimate ? '5层大招因果' : '3层') + '。' +
+            (crowd ? '一对多压力接力不排队送。' : '') +
+            '场景DNA与破坏状态跨镜不变，尾帧状态交接下一镜。' : '')
       });
     }
     return shots;
@@ -676,7 +743,7 @@
     var ratio = opts.effectiveRatio || gen.ratio || '16:9';
     var body = [s.scene, s.subject, s.setting, s.beats, s.camera].filter(Boolean).join('。');
     if (styleFrag && body.indexOf(styleFrag) < 0) body += (body ? '。' : '') + styleFrag;
-    var paceLine = paceInjectLine(gen, opts.styleContract || '');
+    var paceLine = paceInjectLine(gen, opts.styleContract || '', body);
     var text = '';
     if (cap.promptStyle === 'h3-fl') {
       var frameNote = eff.first && eff.last
@@ -1233,6 +1300,8 @@
     PACE_PRESETS: PACE_PRESETS, PACE_ORDER: PACE_ORDER, ACCEPT_CHECKLIST: ACCEPT_CHECKLIST,
     EMPTY_WORDS: EMPTY_WORDS, paceOf: paceOf, paceInjectLine: paceInjectLine,
     suggestPace: suggestPace, combatScore: combatScore, emptyWordHits: emptyWordHits,
+    FIGHT_STYLES: FIGHT_STYLES, detectFightStyle: detectFightStyle,
+    isCrowdFight: isCrowdFight, isUltimate: isUltimate, fightInjectLine: fightInjectLine,
     estimateShotDuration: estimateShotDuration, planShots: planShots,
     containerMagic: containerMagic
   };

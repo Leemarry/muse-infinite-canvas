@@ -283,5 +283,29 @@ test('拆镜四格+轴线传递+时长估算+不整句复读', () => {
   assert.ok(!shots[0].desc.includes('稳落石门')); // 按节拍拆，不复读整句
   assert.equal(VS.estimateShotDuration({ pace: 'combat', beats: 2, burst: true }), 1.2);
   assert.ok(VS.estimateShotDuration({ pace: 'drama', beats: 2, dialogueLines: 2 }) >= 4);
-  assert.equal(VS.ACCEPT_CHECKLIST.length, 6);
+  assert.equal(VS.ACCEPT_CHECKLIST.length, 8);
+});
+
+test('打戏全家桶补齐：流派/钩子/特效分层/压力接力/场景DNA/状态交接', () => {
+  assert.equal(VS.detectFightStyle('悟空金箍棒横扫天兵').name, '仙侠法术');
+  assert.equal(VS.detectFightStyle('挥剑格挡').name, '刀剑兵器');
+  assert.equal(VS.isCrowdFight('一人围攻三人'), true);
+  const g = gen('seedance-2.0', { pace: 'combat' });
+  g.promptSrc.scene = '主角被三人围攻，挥剑格挡后放出大招击退众人';
+  const v = VS.validateGen({ gen: g, slots: VS.deriveSlots([inp('首帧','a')]) });
+  const c = VS.convertPrompt({ gen: g, effective: v.effective });
+  assert.match(c.text, /开场0\.5秒/); assert.match(c.text, /特效分5层/);
+  assert.match(c.text, /压力接力/); assert.match(c.text, /场景DNA/);
+  assert.match(c.text, /状态交接/); assert.match(c.text, /命中瞬间用中景/);
+  const shots = VS.planShots('悟空金箍棒横扫天兵，震退前排，稳落中轴收势',
+    { count: 3, pace: 'combat', track: 'story' });
+  assert.equal(shots[0].fight_style, '仙侠法术');
+  assert.match(shots[0].hook, /开场钩子/);
+  assert.match(shots[0].trajectory, /轨迹/);
+  assert.match(shots[0].desc, /场景DNA/);
+  // 文戏不套打戏注入
+  const gd = gen('seedance-2.0', { pace: 'drama' });
+  gd.promptSrc.scene = '女主推门看雨';
+  const vd = VS.validateGen({ gen: gd, slots: VS.deriveSlots([inp('首帧','a')]) });
+  assert.ok(!VS.convertPrompt({ gen: gd, effective: vd.effective }).text.includes('打戏导演'));
 });
