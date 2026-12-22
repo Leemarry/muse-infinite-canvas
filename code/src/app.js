@@ -1815,14 +1815,21 @@
     var wrap = $('canvasWrap'); if (!wrap) return;
     var ww = wrap.clientWidth, wh = wrap.clientHeight;
     if (genExpanded) {
-      panel.style.left = '8px'; panel.style.right = '8px'; panel.style.top = '8px';
-      panel.style.width = 'auto'; panel.style.maxHeight = (wh - 92) + 'px';
+      panel.style.left = '8px'; panel.style.right = '8px'; panel.style.top = '8px'; panel.style.bottom = '8px';
+      panel.style.width = 'auto'; panel.style.maxHeight = (wh - 16) + 'px';
+      return;
+    }
+    panel.style.bottom = 'auto';
+    if (ww <= 760) { // 移动端底部抽屉：最高约62%屏高，上方留白可点空白关闭
+      panel.style.left = '8px'; panel.style.right = '8px'; panel.style.top = 'auto';
+      panel.style.bottom = '76px'; panel.style.width = 'auto';
+      panel.style.maxHeight = Math.round(wh * 0.62) + 'px';
       return;
     }
     panel.style.right = 'auto';
     var pw = Math.min(580, ww - 16);
     panel.style.width = pw + 'px';
-    panel.style.maxHeight = Math.min(wh - 92, 560) + 'px';
+    panel.style.maxHeight = Math.min(Math.round(wh * 0.78), 620) + 'px';
     var nodeLeft = view.x + n.x * view.scale;
     var nodeTop = view.y + (n.y - 28) * view.scale;
     var nodeBottom = view.y + (n.y + n.h) * view.scale;
@@ -1856,7 +1863,7 @@
     var v = validateNode(n);
     var effSt = effectiveStatus(n);
     var modeBtns = VS.MODES.map(function (m) {
-      var active = (g.modeLocked ? g.mode : v.inferredMode) === m.id;
+      var active = g.modeLocked && g.mode === m.id;
       var supported = cap.modes.indexOf(m.id) >= 0;
       return '<button type="button" class="vs-mode' + (active ? ' active' : '') + (supported ? '' : ' unsupported') +
         '" data-vs-mode="' + m.id + '" title="' + (supported ? '' : cap.name + ' 不支持此模式（点选后校验会拦截/降级）') + '">' + m.name + '</button>';
@@ -1906,14 +1913,19 @@
         '<textarea rows="2" data-vs-src="' + key + '">' + esc(src[key] || '') + '</textarea></label>';
     };
     return '<div class="vs-panel">' +
-      '<div class="vs-modes">' + modeBtns +
-        '<button type="button" class="vs-mode auto' + (!g.modeLocked ? ' active' : '') + '" data-vs-mode="auto" title="按连线自动推断模式">自动</button>' +
+      '<div class="vs-modes">' +
+        '<button type="button" class="vs-mode auto' + (!g.modeLocked ? ' active' : '') + '" data-vs-mode="auto" title="按连线自动推断模式">自动</button>' + modeBtns +
         '<span class="vs-status ' + VS.STATUS[effSt].cls + '">' + VS.STATUS[effSt].name +
           (n.takes && n.takes.length ? ' · v' + n.takes.length : '') + '</span></div>' +
       '<div class="vs-slots">' + slotCard('首帧', v.slots.first) + slotCard('尾帧', v.slots.last) + '</div>' +
-      refStrip('参考图', v.slots.refImages, VS.REF_USES.image, cap.maxRefImages) +
-      refStrip('参考视频', v.slots.refVideos, VS.REF_USES.video, cap.maxRefVideos) +
-      refStrip('参考音频', v.slots.refAudios, VS.REF_USES.audio, cap.maxRefAudios) +
+      '<details class="vs-refs-details"' + ((v.slots.refImages.length + v.slots.refVideos.length + v.slots.refAudios.length) ? ' open' : '') + '>' +
+        '<summary>参考图 ' + v.slots.refImages.length + '/' + (cap.maxRefImages == null ? '∞' : cap.maxRefImages) +
+        ' · 参考视频 ' + v.slots.refVideos.length + '/' + (cap.maxRefVideos == null ? '∞' : cap.maxRefVideos) +
+        ' · 参考音频 ' + v.slots.refAudios.length + '/' + (cap.maxRefAudios == null ? '∞' : cap.maxRefAudios) + '</summary>' +
+        refStrip('参考图', v.slots.refImages, VS.REF_USES.image, cap.maxRefImages) +
+        refStrip('参考视频', v.slots.refVideos, VS.REF_USES.video, cap.maxRefVideos) +
+        refStrip('参考音频', v.slots.refAudios, VS.REF_USES.audio, cap.maxRefAudios) +
+      '</details>' +
       conflictBtns + issues +
       '<div class="vs-actions">' +
         '<button type="button" class="vs-btn primary" id="vsExport">导出任务包</button>' +
@@ -2043,29 +2055,34 @@
     panel.hidden = false;
     panel.classList.toggle('expanded', genExpanded);
     panel.innerHTML =
-      '<div class="gen-head"><strong>' + esc(n.title) + '</strong>' +
+      '<div class="gen-head" id="genHead"><span class="gen-grab" aria-hidden="true"></span><strong>' + esc(n.title) + '</strong>' +
         '<span class="gen-head-sub">' + (n.type === 'video' ? '视频生成器' : '图片生成器') + '</span>' +
-        '<button type="button" class="icon-btn" id="genExpand" title="' + (genExpanded ? '缩小返回' : '展开大编辑') + '">' + icon('fit') + '</button>' +
-        '<button type="button" class="icon-btn" id="genClose" title="关闭（Esc）">' + icon('x') + '</button></div>' +
-      '<div class="gen-cards">' + genCardHtml(n, 'style') + genCardHtml(n, 'color') + genCardHtml(n, 'comp') + '</div>' +
-      videoPanelHtml(n) +
+        '<button type="button" class="icon-btn gen-expand-btn" id="genExpand" title="' + (genExpanded ? '缩小返回' : '展开大编辑') + '">' + icon('fit') + '</button>' +
+        '<button type="button" class="gen-close-btn" id="genClose" title="关闭面板" aria-label="关闭面板">×</button></div>' +
+      '<div class="gen-body">' +
+      '<div class="gen-prompt-wrap"><textarea id="genPrompt" class="gen-prompt" rows="' + (genExpanded ? 6 : 2) + '" ' +
+        'placeholder="描述镜头运动与主体动作… 输入 @ 引用画布素材/节点">' + esc(n.prompt || '') + '</textarea>' +
+        '<div id="genAtMenu" class="gen-at-menu" hidden></div></div>' +
       '<div class="gen-tools">' +
         '<button type="button" class="gen-tool" id="genUpload">' + icon('upload') + '<span>上传</span></button>' +
-        '<button type="button" class="gen-tool" id="genCanvasRef">' + icon('image') + '<span>画布参考</span></button>' +
-        '<button type="button" class="gen-tool" id="genPresetPrompt">' + icon('book') + '<span>预设提示词</span></button>' +
-        '<button type="button" class="gen-tool gen-autolink' + (g.autoLink ? ' on' : '') + '" id="genAutoLink" title="智能引用：自动把上游文本/脚本内容拼入提示词与任务单">' + icon('sparkles') + '<span>智能引用' + (g.autoLink ? '开' : '关') + '</span></button>' +
+        '<button type="button" class="gen-tool" id="genCanvasRef">' + icon('image') + '<span>画布</span></button>' +
+        '<button type="button" class="gen-tool" id="genAtBtn"><span>@引用</span></button>' +
+        '<button type="button" class="gen-tool gen-autolink' + (g.autoLink ? ' on' : '') + '" id="genAutoLink" title="智能引用：自动把上游文本/脚本内容拼入提示词与任务单">' + icon('sparkles') + '<span>智能引用·' + (g.autoLink ? '开' : '关') + '</span></button>' +
         (g.refs.length ? '<span class="gen-refs">' + g.refs.slice(-3).map(function (r) { return '<span class="gen-ref">@' + esc(r.title) + '</span>'; }).join('') + '</span>' : '') +
       '</div>' +
-      '<div class="gen-prompt-wrap"><textarea id="genPrompt" class="gen-prompt" rows="' + (genExpanded ? 7 : 3) + '" ' +
-        'placeholder="描述你想要生成的内容，@引用素材">' + esc(n.prompt || '') + '</textarea>' +
-        '<div id="genAtMenu" class="gen-at-menu" hidden></div></div>' +
+      videoPanelHtml(n) +
+      '<details class="gen-more"><summary>风格 / 配色 / 构图 / 预设提示词</summary>' +
+        '<div class="gen-cards">' + genCardHtml(n, 'style') + genCardHtml(n, 'color') + genCardHtml(n, 'comp') + '</div>' +
+        '<button type="button" class="gen-tool" id="genPresetPrompt">' + icon('book') + '<span>预设提示词</span></button>' +
+      '</details>' +
+      '<div id="genPop" class="gen-pop" hidden></div>' +
+      '<div class="gen-note">' + (canvasRefMode ? '画布参考选择中，无法生成；点画布节点选为参考，选完点顶部「返回节点」。' : '偏好模型写进任务单，实际执行走现有执行通道；偏好不可用时自动换可用模型并在自检说明。') + '</div>' +
+      '</div>' +
       '<div class="gen-foot">' +
         '<button type="button" class="gen-model-btn" id="genModelBtn"><strong>' + esc(model.name) + '</strong><span>' + esc(model.desc) + '</span></button>' +
         '<button type="button" class="gen-param-btn" id="genParamBtn">' + esc(genParamText(n)) + '</button>' +
         '<button type="button" class="gen-run" id="genRun" ' + (canvasRefMode ? 'disabled title="画布参考选择中，无法生成"' : 'title="生成"') + '>' + icon('play') + '<span>生成</span></button>' +
-      '</div>' +
-      '<div id="genPop" class="gen-pop" hidden></div>' +
-      '<div class="gen-note">' + (canvasRefMode ? '画布参考选择中，无法生成；点画布节点选为参考，选完点顶部「返回节点」。' : '偏好模型写进任务单，实际执行走现有执行通道；偏好不可用时自动换可用模型并在自检说明。') + '</div>';
+      '</div>';
     hydrateIcons(panel);
     bindVideoPanel(n, panel);
     panel.querySelectorAll('[data-gen-card]').forEach(function (b) {
@@ -2079,6 +2096,21 @@
     $('genCanvasRef').onclick = function () { enterCanvasRefMode(n); };
     $('genAutoLink').onclick = function () { g.autoLink = !g.autoLink; save(); renderGenPanel(); toast('智能引用已' + (g.autoLink ? '开启：上游文本/脚本自动拼入提示词' : '关闭')); };
     $('genPresetPrompt').onclick = function () { openGenPicker('prompt'); };
+    $('genAtBtn').onclick = function () {
+      var t = $('genPrompt'); if (!t) return;
+      t.focus(); t.value += (t.value && !/\s$/.test(t.value) ? ' ' : '') + '@';
+      n.prompt = t.value; save(); maybeShowAtMenu(t);
+    };
+    var headEl = $('genHead'), touchY = null;
+    if (headEl) {
+      headEl.addEventListener('touchstart', function (e) { touchY = e.touches[0].clientY; }, { passive: true });
+      headEl.addEventListener('touchend', function (e) {
+        if (touchY != null && e.changedTouches[0].clientY - touchY > 56) {
+          selectedNodeId = null; closeGenPanel(); renderNodes(); renderSelectionBar();
+        }
+        touchY = null;
+      }, { passive: true });
+    }
     $('genModelBtn').onclick = function () { toggleGenPop(genPop === 'model' ? null : 'model'); };
     $('genParamBtn').onclick = function () { toggleGenPop(genPop === 'params' ? null : 'params'); };
     $('genRun').onclick = function () { if (canvasRefMode) return toast('画布参考选择中，无法生成'); runNode(n.id); };
