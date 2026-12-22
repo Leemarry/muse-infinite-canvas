@@ -222,7 +222,7 @@ Muse / Gemini 执行后回填，绝不假装生成。
           (i.value.indexOf('data:') === 0 || i.value.indexOf('blob:') === 0);
         return { 来源节点: i.fromTitle, 角色: i.role, 类型: i.kind,
           用途: i.refUse || '', 顺序: i.order,
-          内容: isMedia
+          内容: (isMedia || /^https?:\/\//.test(String(i.value || '')) || String(i.value || '').indexOf('idb:') === 0)
             ? '（素材本体见任务包 assets/，请用画布「导出任务包」带本体；本任务单不内嵌大媒体）'
             : i.value };
       }),
@@ -253,10 +253,11 @@ Muse / Gemini 执行后回填，绝不假装生成。
     '\n提示词：' + summary(sheet.提示词, 120) +
     '\n期望回填：' + sheet.期望回填格式 +
     '\n任务单 JSON 已下载，交给对应 Muse/Gemini 执行后把产物回填到本节点。';
+    /* 派活文本另存 dispatchNote，绝不覆盖节点媒体 output（防假图片进任务包） */
     return { status: 'queued',
       note: '已生成派活任务单，交给对应 Muse/Gemini 执行后回填。' +
       '独立版无账号生成能力，未假装生成；任务单不含任何凭据。',
-      outputs: { text: text}, taskSheet: sheet};
+      outputs: { dispatchNote: text, dispatch: true }, taskSheet: sheet};
   }
 
   function run(task) {

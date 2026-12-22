@@ -153,6 +153,10 @@
     identity: '人物不一致：切全参考模式加参考图',
     audio: '声音问题：改声音段/参考音频',
     machine: '机器预检不过（时长/分辨率/黑帧/无音轨）',
+    jelly: '果冻/软弹/没重量：只改动作描述——发力链蹬地拧腰胯、双脚踩实、身体结实有重量',
+    slowmo: '慢动作拖沓/站桩对挥：只改时长与节奏——压到武打档1.5–2.5s、全程正常速度',
+    noimpact: '打空气/无打击感：只改接触点——真碰到+受击后滑半步+火花尘环+命中声对齐',
+    axis: '轴线/方向反打：只改站位锁定——左右站位与运动方向跨镜不变',
     other: '其他：看备注'
   };
   var REF_USES = {
@@ -161,6 +165,140 @@
     audio: ['配音音色', '音乐', '音效', '环境']
   };
   var MAX_AUTO_RERUNS = 3;
+
+  /* ================= 动作质量规则（防果冻/防慢动作/打击感/连贯，默认行为） =================
+   * 提炼自 canvas-action-director / video-director / muse-video-skill / continuous_ai_video：
+   * 一镜一个主动作、四格起势→加速→命中→收势、正常速度、真接触+受击反冲、尾帧接力、
+   * 身份参考回基准图、角色卡逐字复用、风格契约全片一句、道具特征位置锁定。 */
+  var PACE_PRESETS = {
+    drama: { id: 'drama', name: '文戏舒缓', durMin: 4, durMax: 8, beatSec: 1.5,
+      speed: '全程正常速度、舒缓呼吸感，禁止拖沓站桩，动作有完整起势与收势',
+      feedback: '环境微动一行：衣袂、发丝、尘埃/水波随动作轻轻飘动（主体静则环境动）',
+      negative: '换脸、人数变化、穿模、橡皮肢体、悬空滑行、文字字幕水印' },
+    normal: { id: 'normal', name: '正常动作', durMin: 2.5, durMax: 5, beatSec: 1.0,
+      speed: '全程正常速度，禁止全程慢动作；起势蓄力→陡加速→命中→收势停住，节奏干脆不拖沓',
+      feedback: '命中要有反馈：接触点火花/尘环/水花、衣摆甩动、受击者后滑半步；发力链蹬地拧腰胯传到手臂/兵器；双脚踩实地面不滑行不悬空；身体结实有重量，禁止果冻软弹；环境微动：衣袂发丝尘埃随动作飘动；声音与命中帧对齐：破风声+撞击声落在接触瞬间',
+      negative: '全程慢动作拖沓、果冻软弹、橡皮肢体、悬空滑行、打空气（必须真接触）、换脸、穿模、文字字幕水印' },
+    combat: { id: 'combat', name: '武打快切', durMin: 1.5, durMax: 2.5, burstMin: 0.8, burstMax: 1.2, beatSec: 0.8,
+      speed: '全程正常速度快切，禁止全程慢动作、禁止5秒站桩对挥；仅命中瞬间极短顿挫后立即恢复正常速度',
+      feedback: '四格：起势蓄力→陡加速→命中（镜头轻震+火花/尘环/水花+衣摆甩动）→受击者后滑半步→收势停住；发力链蹬地拧腰胯传到手臂/兵器；双脚踩实地面不滑行不悬空；身体结实有重量，禁止果冻软弹；环境微动：衣袂发丝尘埃随动作飘动；声音与命中帧对齐：破风声+撞击声落在接触瞬间',
+      negative: '慢动作拖沓、站桩对挥、果冻软弹、橡皮肢体、悬空滑行、打空气（必须真接触）、换脸、穿模、文字字幕水印' },
+    impact: { id: 'impact', name: '命中慢镜', durMin: 1.5, durMax: 3, beatSec: 0.8, manual: true,
+      speed: '全程正常速度，仅命中瞬间短暂慢镜（约0.2–0.3秒）后立即恢复正常速度，禁止全程慢动作',
+      feedback: '四格：起势蓄力→陡加速→命中慢镜（接触点火花/尘环/水花定格放大、镜头轻震、衣摆甩动）→恢复正常速度受击者后滑半步→收势停住；发力链蹬地拧腰胯；双脚踩实不滑行不悬空；身体结实有重量，禁止果冻软弹；声音与命中帧对齐：破风声+撞击声落在接触瞬间',
+      negative: '全程慢动作拖沓、果冻软弹、橡皮肢体、悬空滑行、打空气（必须真接触）、换脸、穿模、文字字幕水印' }
+  };
+  var PACE_ORDER = ['drama', 'normal', 'combat', 'impact'];
+  var EMPTY_WORDS = ['高质量', '电影感', '史诗感', '8K', '8k', '流畅打斗'];
+  var COMBAT_VERBS = ['打', '踢', '劈', '砍', '刺', '扫', '拳', '掌', '腿', '剑', '刀', '枪', '棍', '棒', '格挡', '闪避', '击', '撞', '摔', '擒', '挥', '斩', '挡', '躲', '攻', '战', '斗', '杀', '射', '箭'];
+  var ACCEPT_CHECKLIST = [
+    { id: 'head-tail', label: '首帧接上镜尾帧', hint: '人物位置/朝向/持物/光影与上镜尾帧一致，无跳变' },
+    { id: 'contact', label: '接触帧真碰到', hint: '兵器/拳脚真接触，有受击反冲，命中瞬间是全镜最快一帧' },
+    { id: 'tail-pose', label: '尾帧收势停住', hint: '收势完成态清晰，可作下一镜首帧' },
+    { id: 'axis', label: '轴线方向不反打', hint: '左右站位、面朝方向、运动方向跨镜一致' },
+    { id: 'identity', label: '身份/人数/肢体/道具', hint: '脸、发型、服装、人数、手部、道具特征与位置不变' },
+    { id: 'params', label: '参数核对', hint: '时长/画幅/模型档位与任务包一致，声音与命中帧对齐' }
+  ];
+  function paceOf(gen) {
+    var id = gen && gen.pace;
+    if (id === 'impact' && !(gen && gen.impactSlowmo)) id = 'combat'; /* 命中慢镜手动开关默认关 */
+    return PACE_PRESETS[id] || PACE_PRESETS.normal;
+  }
+  function combatScore(text) {
+    var t = String(text || ''), n = 0;
+    COMBAT_VERBS.forEach(function (v) { if (t.indexOf(v) >= 0) n++; });
+    return n;
+  }
+  function suggestPace(text, track) {
+    if (track === 'art') return 'drama';
+    return combatScore(text) >= 2 ? 'combat' : 'normal';
+  }
+  function emptyWordHits(text) {
+    var t = String(text || '');
+    return EMPTY_WORDS.filter(function (w) { return t.indexOf(w) >= 0; });
+  }
+  /* 时长估算：对白句数×1.3 + 动作节拍×0.8–1.5（按档）；武打1.5–2.5s、爆发0.8–1.2s */
+  function estimateShotDuration(opts) {
+    opts = opts || {};
+    var pace = PACE_PRESETS[opts.pace] || PACE_PRESETS.normal;
+    var dialogue = opts.dialogueLines || 0;
+    var beats = Math.max(1, opts.beats || 1);
+    var sec = dialogue * 1.3 + beats * pace.beatSec;
+    if (opts.burst && pace.burstMin) sec = Math.min(Math.max(sec, pace.burstMin), pace.burstMax);
+    else sec = Math.min(Math.max(sec, pace.durMin), pace.durMax + dialogue * 1.3);
+    return Math.round(sec * 10) / 10;
+  }
+  /* 动作质量注入行：每档绑定速度配比/反馈句/负面清单 + 连贯锁定行 */
+  function paceInjectLine(gen, styleContract) {
+    var pace = paceOf(gen);
+    var lock = '锁定：同一人物脸/发型/服装、人数、道具特征与位置、场景光线全程不变；' +
+      '身份参考回基准图（不逐代传）、角色卡描述逐字复用' +
+      (styleContract ? '；风格契约全片一句：' + styleContract : '') +
+      '；尾帧收势停住作下一镜首帧，动作方向跨镜延续';
+    return '【动作质量·' + pace.name + '】' + pace.speed + '。' + pace.feedback + '。' + lock +
+      '。禁止：' + pace.negative + '。';
+  }
+  /* 导演助手拆镜：按节拍拆句（不整句复读）、每镜四格+end_pose+受击反应+轴线方向跨镜传递 */
+  function planShots(idea, opts) {
+    opts = opts || {};
+    var track = opts.track || 'story';
+    var paceId = opts.pace || suggestPace(idea, track);
+    if (paceId === 'narrative') paceId = 'normal';
+    if (paceId === 'ambient') paceId = 'drama';
+    var pace = PACE_PRESETS[paceId] || PACE_PRESETS.normal;
+    var clean = String(idea || '').trim() ||
+      (track === 'art' ? '清晨薄雾漫过冷杉山谷，一束金光穿透云隙缓慢推进' : '主角跃入场中起势横扫，震退前排对手，稳落中轴收势');
+    var clauses = clean.split(/[。；;！!？?\n]+/).map(function (x) { return x.trim(); })
+      .filter(Boolean);
+    if (clauses.length === 1) {
+      var sub = clauses[0].split(/[，,、]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+      if (sub.length > 1) clauses = sub;
+    }
+    var count = opts.count > 0 ? opts.count : Math.max(3, Math.min(6, clauses.length || 4));
+    var lensList = track === 'art' ? ['24mm 远景', '35mm 全景', '50mm 中景', '85mm 局部']
+      : ['28mm 全景', '35mm 中景', '50mm 近景', '24mm 跟拍'];
+    var isCombat = paceId === 'combat' || paceId === 'impact';
+    var shots = [];
+    for (var i = 0; i < count; i++) {
+      /* 节拍分配：子句轮流归镜，每镜只拿自己的节拍，不复读整句 */
+      var mine = clauses.filter(function (_, k) { return k % count === i; });
+      var beatText = mine.join('，') || clauses[i % clauses.length];
+      var dialogue = (beatText.match(/[「“][^」”]*[」”]/g) || []).length +
+        (/[说喊叫吼道]/.test(beatText) ? 1 : 0);
+      var verbCount = combatScore(beatText);
+      var burst = /爆发|一击|秒杀|瞬/.test(beatText);
+      var dur = estimateShotDuration({ pace: paceId, beats: isCombat ? 2 : 2,
+        dialogueLines: dialogue, burst: burst });
+      var startPose = isCombat ? '起势：压低重心、右脚蹬地蓄力、视线锁住对手（画面左侧，面朝右）'
+        : '起势：主体进入画面左侧站定，面朝右，呼吸放稳';
+      var accelerate = isCombat ? '加速：拧腰胯陡加速出手，衣摆甩动，破风声起'
+        : '加速：动作/光影缓慢推进，环境微动（衣袂/发丝/雾气）';
+      var impact = isCombat ? '命中：真接触瞬间镜头轻震，火花/尘环迸开，撞击声与命中帧对齐' +
+          (paceId === 'impact' ? '（仅此瞬间短暂慢镜，随即恢复正常速度）' : '（极短顿挫后恢复正常速度）')
+        : '命中/落点：动作到达可见完成态，画面重心落稳';
+      var receiver = isCombat ? '受击反应：对手被震得后滑半步、格挡兵器下沉、尘埃扬起'
+        : '受击/环境反应：周围元素随动作轻轻回应（雾散/水波/枝叶）';
+      var endPose = isCombat ? '收势停住：主角重心落稳、兵器停在身侧、视线仍锁对手，留作下一镜首帧'
+        : '收势停住：画面定格在呼吸感完成态，留作下一镜首帧';
+      shots.push({
+        no: i + 1, lens: lensList[i % lensList.length], pace: paceId,
+        dur: dur.toFixed(1) + 's', durationSec: dur,
+        title: (track === 'art' ? '意境镜 ' : '分镜 ') + (i + 1),
+        beat: beatText,
+        start_pose: startPose, accelerate: accelerate, impact: impact,
+        receiver_reaction: receiver, end_pose: endPose,
+        screen_left: '主角', screen_right: isCombat ? '对手' : '环境/光源',
+        facing: '主角面朝右' + (isCombat ? '、对手面朝左' : ''),
+        motion_direction: '左→右（跨镜不变，不越轴）',
+        splitHint: verbCount > 3 ? '本镜动作动词偏多（一镜一个主动作），建议拆镜' : '',
+        desc: (i > 0 ? '承接镜' + i + '尾帧（位置/朝向/光影不变）。' : '') + beatText +
+          '。' + startPose + '；' + accelerate + '；' + impact + '；' + receiver + '；' + endPose +
+          '。轴线：主角在画面左侧面朝右' + (isCombat ? '、对手在右侧面朝左' : '') +
+          '，运动方向左→右跨镜不变。'
+      });
+    }
+    return shots;
+  }
 
   function caps(modelId) { return MODEL_CAPS[modelId] || MODEL_CAPS['seedance-2.0']; }
   function modelList() {
@@ -214,6 +352,8 @@
       if (g.conflictChoice === undefined) g.conflictChoice = null;
       if (!g.seedanceLine) g.seedanceLine = 'jimeng';
       if (g.rejectCount == null) g.rejectCount = 0;
+      if (!g.pace || !PACE_PRESETS[g.pace]) g.pace = 'normal';
+      if (g.impactSlowmo == null) g.impactSlowmo = false; /* 命中慢镜手动开关默认关 */
     }
     return g;
   }
@@ -275,6 +415,13 @@
       conv = conv.concat(eff.refImages);
       if (eff.last) conv.push(Object.assign({}, eff.last, { role: '参考图', refUse: eff.last.refUse || '尾帧转参考', convertedFrom: '尾帧' }));
       eff.refImages = conv; eff.first = null; eff.last = null;
+    } else if (mode === 'ref' && gen && gen.model === 'muse-video' && eff.last) {
+      /* Muse 无真尾帧：首帧转参考图#1、尾帧转末位参考图（降级已确认才走到导出） */
+      var conv2 = [];
+      if (eff.first) conv2.push(Object.assign({}, eff.first, { role: '参考图', refUse: eff.first.refUse || '首帧转参考', convertedFrom: '首帧' }));
+      conv2 = conv2.concat(eff.refImages);
+      conv2.push(Object.assign({}, eff.last, { role: '参考图', refUse: eff.last.refUse || '尾帧转参考', convertedFrom: '尾帧' }));
+      eff.refImages = conv2; eff.first = null; eff.last = null;
     } else if (mode === 'ref' && eff.first && !eff.last) {
       /* 全参考模式下首帧边转参考图#1（Ref2VA 参考图非精确首帧，须标注） */
       eff.refImages = [Object.assign({}, eff.first, { role: '参考图', refUse: eff.first.refUse || '首帧转参考', convertedFrom: '首帧' })]
@@ -317,14 +464,17 @@
     var inferred = inferMode(slots);
     var mode = gen.modeLocked && gen.mode && gen.mode !== 'auto' ? gen.mode
       : (inferred === 'conflict' ? (gen.conflictChoice === 'keep-ref' ? 'ref'
-          : gen.conflictChoice === 'keep-fl' ? 'fl2v' : 'conflict') : inferred);
+          : gen.conflictChoice === 'keep-fl' ? 'fl2v'
+          /* 未二选一：能混用的模型确认降级后落具体模式 ref；不能混用的下方拦截，绝不导出 mode:conflict */
+          : cap.mixFlRef === 'no' ? 'conflict' : 'ref') : inferred);
+    if (cap.id === 'muse-video' && mode === 'fl2v') mode = 'ref'; /* Muse 无尾帧，降级落全参考 */
     if (gen.modeLocked && gen.mode && gen.mode !== 'auto' && inferred !== 'conflict' && inferred !== gen.mode) {
       warnings.push('模式已手动锁定为「' + modeName(gen.mode) + '」，与连线推断「' + modeName(inferred) + '」不一致，按锁定模式校验');
     }
     var conflict = !!(slots.last && hasRefGroup(slots));
     if (conflict) {
       if (cap.mixFlRef === 'no' && !gen.conflictChoice) {
-        degradations.push({ code: 'fl-ref-conflict', text: cap.name + ' 首尾帧与全参考不能混用：请二选一——保首尾帧（参考组标灰不导出）或保参考（首/尾转参考图，落点不保证）' });
+        errors.push(cap.name + ' 首尾帧与全参考不能混用且未二选一：请在面板选「保首尾帧」或「保参考」后再生成/导出（不导出无效 conflict 模式）');
       } else if (cap.mixFlRef === 'warn-unverified') {
         degradations.push({ code: 'fl-ref-unverified', text: cap.name + ' 首尾帧+全参考同请求混用未确认：建议分开，确认后按混用导出并标注' });
       } else if (cap.mixFlRef === 'degrade') {
@@ -348,9 +498,9 @@
     /* 模型模式兼容 */
     if (mode !== 'conflict' && cap.modes.indexOf(mode) < 0) {
       if (cap.id === 'h3-fl2va' && mode === 'ref') {
-        if (!gen.conflictChoice) degradations.push({ code: 'model-mode', text: 'H3 FL2VA 不吃参考素材：切 Ref2VA 用全参考，或保首尾帧让参考组不导出' });
+        errors.push('H3 FL2VA 不吃参考素材：切 Ref2VA 用全参考，或在冲突二选一里保首尾帧让参考组不导出');
       } else if (cap.id === 'h3-ref2va' && (mode === 'fl2v' || mode === 'i2v-first' || mode === 't2v')) {
-        degradations.push({ code: 'model-mode', text: 'H3 Ref2VA 只跑全参考：当前连线是「' + modeName(mode) + '」，切 FL2VA 或把图改连为参考图' });
+        errors.push('H3 Ref2VA 只跑全参考：当前连线是「' + modeName(mode) + '」，切 FL2VA 或把图改连为参考图');
       } else if (cap.id === 'muse-video' && mode === 'fl2v') {
         degradations.push({ code: 'muse-last-frame', text: 'Muse 无尾帧输入：尾帧降级为末位参考图+文字声明，落点不保证' });
       } else {
@@ -388,6 +538,11 @@
     if (cap.duration.min != null && dur < cap.duration.min) {
       effDur = cap.duration.min;
       warnings.push('时长 ' + dur + 's 低于 ' + cap.name + ' 下限，钳到 ' + effDur + 's（成片可裁切）');
+      var paceNow = paceOf(gen);
+      if ((paceNow.id === 'combat' || paceNow.id === 'impact') && cap.duration.min > paceNow.maxSec) {
+        warnings.push('武打档单镜应 ' + paceNow.minSec + '–' + paceNow.maxSec + 's，但 ' + cap.name +
+          ' 最短 ' + cap.duration.min + 's 会拖成站桩：换支持短时长的模型，或生成后按命中段裁切');
+      }
     }
     if (cap.duration.max != null && dur > cap.duration.max) {
       split = splitSuggestion(dur, cap);
@@ -409,14 +564,50 @@
     if (opts.lockedBy) errors.push('等上游验收：上游「' + opts.lockedBy + '」未通过，本节点锁定，禁止生成/导出');
     if (opts.stale) errors.push('已过期：上游已重做，旧尾帧链保留；先「换新尾帧」再生成/导出');
     if (opts.forExport) {
+      var slotKind = function (i) {
+        if (i === eff.first || i === eff.last || eff.refImages.indexOf(i) >= 0) return 'image';
+        if (eff.refVideos.indexOf(i) >= 0) return 'video';
+        return 'audio';
+      };
       [eff.first, eff.last].concat(eff.refImages, eff.refVideos, eff.refAudios)
         .filter(Boolean).forEach(function (i) {
-          if (!i.hasOutput || !i.value) errors.push('素材本体缺失：「' + (i.fromTitle || i.fromId) + '」（' + i.role + '）上游无成品，任务包带不出本体');
-          else if (String(i.value).indexOf('blob:') === 0 && !i.resolvedValue) {
+          var val = String(i.resolvedValue || i.value || '');
+          var want = slotKind(i);
+          if (!i.hasOutput || !val) {
+            errors.push('素材本体缺失：「' + (i.fromTitle || i.fromId) + '」（' + i.role + '）上游无成品，任务包带不出本体');
+          } else if (val.indexOf('blob:') === 0) {
             errors.push('素材是临时 blob 地址：「' + (i.fromTitle || i.fromId) + '」，导出前需转本体（画布导出会自动转，失败才报此错）');
+          } else if (/^https?:\/\//.test(val)) {
+            errors.push('素材是 http 链接不是本体：「' + (i.fromTitle || i.fromId) + '」（' + i.role + '），导出前抓取转本体失败已拦截，不把 URL 写成假文件');
+          } else if (val.indexOf('data:') !== 0) {
+            errors.push('素材不是媒体本体（疑似派活文本/占位）：「' + (i.fromTitle || i.fromId) + '」（' + i.role + '），已拦截不进任务包');
+          } else {
+            var mime = (val.match(/^data:([^;,]+)/) || [])[1] || '';
+            if (mime.indexOf(want + '/') !== 0) {
+              errors.push('素材类型对不上槽位：「' + (i.fromTitle || i.fromId) + '」（' + i.role + ' 需要 ' + want + '，实际 ' + (mime || '未知') + '），已拦截');
+            }
           }
         });
     }
+    /* 动作节奏档：题材门控（文戏不套快切、武打不套慢）+ 时长区间 + 空词黑名单 */
+    var pace = paceOf(gen);
+    var srcAll = gen.promptSrc ? [gen.promptSrc.scene, gen.promptSrc.beats, gen.promptSrc.subject].join(' ') : '';
+    var cScore = combatScore(srcAll);
+    if (pace.id === 'drama' && cScore >= 3) {
+      warnings.push('检测到打斗动词，建议切「武打快切」档（当前文戏舒缓，武打不套慢）');
+    }
+    if ((pace.id === 'combat' || pace.id === 'impact') && srcAll && cScore === 0) {
+      warnings.push('当前武打档但没检测到打斗动作，文戏不套快切，建议切「正常动作/文戏舒缓」');
+    }
+    if (dur > pace.durMax + 0.01 && (pace.id === 'combat' || pace.id === 'impact')) {
+      warnings.push('时长 ' + dur + 's 超「' + pace.name + '」档区间 ' + pace.durMin + '–' + pace.durMax +
+        's：武打单镜压到1.5–2.5s防慢动作站桩，或拆镜接力');
+    }
+    if (dur >= 5 && cScore >= 2 && pace.id !== 'drama') {
+      warnings.push('打斗镜 ' + dur + 's 偏长：禁止5s站桩对挥，建议拆成1.5–2.5s快切接力');
+    }
+    var ew = emptyWordHits(srcAll + ' ' + (gen.negative || ''));
+    if (ew.length) warnings.push('空词黑名单：' + ew.join('、') + '——换成可执行的物理描述（动作/接触/反馈），空词不产生打击感');
     if (cap.historical) warnings.push(cap.name + '：历史兼容，方舟已下线（第三方口径，未核官方原文）');
     (cap.unverified || []).forEach(function (u) { warnings.push('未核实：' + u); });
     return {
@@ -450,10 +641,11 @@
       if (style === 'muse') return '参考图' + (i + 1) + '（ref' + (i + 1) + '.jpg）';
       return (kind === 'image' ? '图片' : kind === 'video' ? '视频' : '音频') + (i + 1);
     };
+    var imgOffset = (eff.first ? 1 : 0) + (eff.last ? 1 : 0); /* 首/尾帧占号，参考图顺延不撞车 */
     return {
       first: eff.first ? lab('image', 0) : null,
       last: eff.last ? lab('image', eff.first ? 1 : 0) : null,
-      images: eff.refImages.map(function (_, i) { return lab('image', i); }),
+      images: eff.refImages.map(function (_, i) { return lab('image', i + imgOffset); }),
       videos: eff.refVideos.map(function (_, i) { return lab('video', i); }),
       audios: eff.refAudios.map(function (_, i) { return lab('audio', i); })
     };
@@ -484,12 +676,13 @@
     var ratio = opts.effectiveRatio || gen.ratio || '16:9';
     var body = [s.scene, s.subject, s.setting, s.beats, s.camera].filter(Boolean).join('。');
     if (styleFrag && body.indexOf(styleFrag) < 0) body += (body ? '。' : '') + styleFrag;
+    var paceLine = paceInjectLine(gen, opts.styleContract || '');
     var text = '';
     if (cap.promptStyle === 'h3-fl') {
       var frameNote = eff.first && eff.last
         ? 'Continuous motion from ' + labels.first + ' (first frame) to ' + labels.last + ' (last frame). '
         : eff.first ? 'Start exactly from ' + labels.first + ' (first frame). ' : '';
-      text = 'integrated_multimodal_description: [Shot 1] ' + frameNote + body +
+      text = 'integrated_multimodal_description: [Shot 1] ' + frameNote + body + '。' + paceLine +
         (s.limits ? '。限制：' + s.limits : '') + (gen.negative ? '。禁止：' + gen.negative : '') +
         '\noverall_soundscape: ' + (s.sound || '环境音与动作拟音自然同步') +
         '\nnon_diegetic_music: N/A';
@@ -504,7 +697,7 @@
       text = 'subject_definitions: ' + (defs.join('。') || '无参考主体') +
         '\nsummary: [reference generation] ' + (s.scene || body) +
         '\nretention_analysis: ' + (eff.refImages.map(function (_, i) { return '<Subject ' + (i + 1) + '>: fully_preserved'; }).join('. ') || 'N/A') +
-        '\ndetailed_description: [Shot 1] ' + body + (s.refsNote ? '。' + s.refsNote : '') +
+        '\ndetailed_description: [Shot 1] ' + body + '。' + paceLine + (s.refsNote ? '。' + s.refsNote : '') +
         (s.limits ? '。限制：' + s.limits : '') + (gen.negative ? '。禁止：' + gen.negative : '') +
         '\noverall_soundscape: ' + (s.sound || '环境音与动作拟音自然同步') +
         '\nnon_diegetic_music: N/A';
@@ -512,7 +705,7 @@
     } else if (cap.promptStyle === 'seedance') {
       var rn = refsNoteAuto(eff, labels);
       var flNote = eff.first ? ('首帧=' + labels.first + (eff.last ? '，尾帧=' + labels.last : '') + '。') : '';
-      text = flNote + body +
+      text = flNote + body + '。' + paceLine +
         (rn ? '。参考用途：' + rn : '') + (s.refsNote ? '。' + s.refsNote : '') +
         (s.sound ? '。声音：' + s.sound : '') +
         (s.limits ? '。限制：' + s.limits : '') + (gen.negative ? '。禁止：' + gen.negative : '') +
@@ -520,7 +713,8 @@
       notes.push('Seedance ' + (gen.seedanceLine === 'api' ? 'API线引用「图片1/视频1/音频1」' : '即梦线引用「@图片1/@视频1/@音频1」') +
         (cap.id !== 'seedance-2.0' && cap.id !== 'seedance-2.0-fast' ? '；该版本语法未逐字核，暂沿用2.0' : ''));
     } else if (cap.promptStyle === 'muse') {
-      var museRefs = eff.refImages.map(function (r, i) {
+      var museRefs = (eff.first ? labels.first + '为首帧锚点（' + (eff.first.fromTitle || '') + '，导出改ASCII名）；' : '') +
+        eff.refImages.map(function (r, i) {
         return labels.images[i] + '只参考' + (r.refUse || '画面') + '（原名：' + (r.fromTitle || '') + '，导出改ASCII名）';
       }).join('；');
       if (eff.last) museRefs += (museRefs ? '；' : '') + '结尾画面须接近最后一张参考图（尾帧降级，落点不保证）';
@@ -535,10 +729,11 @@
         (eff.refAudios.length ? '（参考音频已降级为氛围文字）' : '') +
         '\n【对白语言】台湾腔国语（如有对白）' +
         '\n【参考图说明】' + (museRefs || s.refsNote || '无参考图') +
+        '\n【动作质量】' + paceLine +
         '\n【限制】' + ([s.limits, gen.negative].filter(Boolean).join('；') || '无字幕无水印');
       notes.push('Muse 六段式定稿；参考图导出改 ASCII 名 ref1.jpg… 并附映射；接续优先 resume_from_snapshot_id');
     } else {
-      text = body + (s.sound ? '。声音：' + s.sound : '') +
+      text = body + '。' + paceLine + (s.sound ? '。声音：' + s.sound : '') +
         (s.limits ? '。限制：' + s.limits : '') + '。时长' + dur + '秒，画幅' + ratio + '。';
       notes.push('占位模型未适配：提示词透传，执行方自行核对引用语法与上限');
     }
@@ -556,13 +751,21 @@
     }
     return (h1 >>> 0).toString(16) + '-' + (h2 >>> 0).toString(16) + '-' + str.length;
   }
-  function jobRev(node, gen, eff, convertedText) {
+  function sampleForHash(v) {
+    v = String(v || '');
+    if (v.length <= 300000) return v; /* 小素材全量 */
+    var mid = Math.floor(v.length / 2);
+    return v.length + '|' + v.slice(0, 100000) + '|' +
+      v.slice(mid - 50000, mid + 50000) + '|' + v.slice(-100000);
+  }
+  function jobRev(node, gen, eff, promptText) {
+    /* promptText 必须是最终提示词（含人工 override），否则改 override 回包不标 stale */
     var parts = [node.id, gen.model, gen.mode, gen.durationSec, gen.ratio, gen.resTier,
-      gen.seed, convertedText];
+      gen.seed, gen.pace || 'normal', promptText];
     [eff.first, eff.last].concat(eff.refImages, eff.refVideos, eff.refAudios)
       .filter(Boolean).forEach(function (i) {
         parts.push(i.role + ':' + i.fromId + ':' + (i.refUse || '') + ':' +
-          hashStr(String(i.resolvedValue || i.value || '').slice(0, 200000)));
+          hashStr(sampleForHash(i.resolvedValue || i.value || '')));
       });
     return hashStr(parts.join('|'));
   }
@@ -588,28 +791,41 @@
     (prepared || []).forEach(function (p) { if (p.validation && p.validation.ok) included[p.node.id] = true; });
     (prepared || []).forEach(function (p) {
       var node = p.node, gen = p.gen, v = p.validation;
+      if (p.alreadyPassed) {
+        /* 已通过上游只带尾帧作下游首帧，不重跑生成 job */
+        skipped.push({ id: node.id, title: node.title, reason: '上游已通过，只带尾帧作首帧，不重跑' });
+        return;
+      }
       if (!v || !v.ok) {
         skipped.push({ id: node.id, title: node.title, reason: v ? v.errors.join('；') : '校验未通过' });
         return;
       }
       var eff = v.effective, cap = v.caps;
-      var assetPath = function (item, roleName, idx, kind) {
+      var isMuse = cap.id === 'muse-video';
+      var assetPath = function (item, roleName, idx, kind, museIdx) {
         if (!item) return null;
         var value = item.resolvedValue || item.value;
-        var path = 'assets/' + asciiId(node.id) + '_' + roleName + (idx != null ? (idx + 1) : '') +
-          '.' + extFromValue(value, kind);
+        /* Muse 包 assets 直接命名 ref1.jpg/ref2.jpg… 与提示词【参考图说明】编号一致 */
+        var path = isMuse && museIdx != null
+          ? 'assets/ref' + museIdx + '.' + extFromValue(value, kind)
+          : 'assets/' + asciiId(node.id) + '_' + roleName + (idx != null ? (idx + 1) : '') +
+            '.' + extFromValue(value, kind);
         files.push({ path: path, dataUrl: value, fromId: item.fromId, role: item.role,
-          title: item.fromTitle || '', refUse: item.refUse || '', trim: item.trim || null });
+          title: item.fromTitle || '', refUse: item.refUse || '', trim: item.trim || null,
+          asciiName: isMuse && museIdx != null ? path.split('/').pop() : null });
         return path;
       };
-      var firstPath = assetPath(eff.first, 'first', null, 'image');
-      var lastPath = assetPath(eff.last, 'last', null, 'image');
-      var refImages = eff.refImages.map(function (r, i) { return assetPath(r, 'ref_image_', i, 'image'); });
+      var museSeq = 0;
+      var firstPath = assetPath(eff.first, 'first', null, 'image', isMuse && eff.first ? ++museSeq : null);
+      var lastPath = assetPath(eff.last, 'last', null, 'image', null);
+      var refImages = eff.refImages.map(function (r, i) {
+        return assetPath(r, 'ref_image_', i, 'image', isMuse ? ++museSeq : null);
+      });
       var refVideos = eff.refVideos.map(function (r, i) { return assetPath(r, 'ref_video_', i, 'video'); });
       var refAudios = eff.refAudios.map(function (r, i) { return assetPath(r, 'ref_audio_', i, 'audio'); });
-      var rev = jobRev(node, gen, eff, p.converted.text);
       var override = gen.promptOverride && gen.promptOverride[gen.model];
       var promptText = override || p.converted.text;
+      var rev = jobRev(node, gen, eff, promptText); /* rev 对 override 不盲 */
       var dependsOn = (p.dependsOn || []).filter(function (d) { return included[d]; });
       var job;
       if (cap.id === 'h3-fl2va' || cap.id === 'h3-ref2va') {
@@ -640,9 +856,13 @@
         if (refAudios.length) job.ref_audios = refAudios;
         if (cap.id.indexOf('seedance') === 0) job.seedance_line = gen.seedanceLine || 'jimeng';
         if (cap.id === 'muse-video') {
-          job.ascii_ref_names = refImages.map(function (_, i) { return 'ref' + (i + 1) + '.jpg'; });
+          job.ascii_ref_names = [firstPath].concat(refImages).filter(Boolean)
+            .map(function (x) { return x.split('/').pop(); });
+          job.ref_name_map = files.filter(function (f) { return f.asciiName; })
+            .map(function (f) { return { file: f.path, ascii: f.asciiName, title: f.title, role: f.role }; });
           if (p.snapshotId) job.resume_from_snapshot_id = p.snapshotId;
         }
+        job.canvas_pace = gen.pace || 'normal';
       }
       if (gen.seed != null && cap.seed) job.seed = gen.seed;
       if (dependsOn.length) job.depends_on = dependsOn;
@@ -674,7 +894,7 @@
       note: '素材本体在 assets/（修旧任务单500字截断传不出图）；degradations 为已确认降级，执行方不得静默再降级；' +
         '回包 results.json 按 id+canvas_rev/hash 匹配，变了画布标 stale。H3 包 jobs.jsonl 可直接喂 autodl-h3-pipeline-work runner。',
       jobs: manifestJobs, skipped: skipped,
-      assets: files.map(function (f) { return { path: f.path, fromId: f.fromId, role: f.role, title: f.title, refUse: f.refUse, trim: f.trim }; })
+      assets: files.map(function (f) { return { path: f.path, fromId: f.fromId, role: f.role, title: f.title, refUse: f.refUse, trim: f.trim, asciiName: f.asciiName || null }; })
     };
     var outFiles = [
       { path: 'manifest.json', text: JSON.stringify(manifest, null, 2) },
@@ -785,23 +1005,76 @@
     all.forEach(function (c) { out.set(c, pos); pos += c.length; });
     return out;
   }
-  /* 只解 store 方法（本画布导出的包与脚本回包约定 store；deflate 包明确报错不假装） */
-  function unzipStore(bytes) {
-    var files = {}, pos = 0;
+  /* 中央目录解析（兼容带 data descriptor 的流式 zip）；无中央目录时回退本地头扫描 */
+  function zipEntries(bytes) {
     var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    while (pos + 30 <= bytes.length && dv.getUint32(pos, true) === 0x04034b50) {
-      var method = dv.getUint16(pos + 8, true);
-      var size = dv.getUint32(pos + 18, true);
-      var nameLen = dv.getUint16(pos + 26, true);
-      var extraLen = dv.getUint16(pos + 28, true);
-      var name = bytesStr(bytes.subarray(pos + 30, pos + 30 + nameLen));
-      var dataStart = pos + 30 + nameLen + extraLen;
-      if (method !== 0) throw new Error('zip 内「' + name + '」是压缩存储(method=' + method + ')，本画布只解 store 包；请用 zip -0 重新打包回包');
-      files[name] = bytes.subarray(dataStart, dataStart + size);
-      pos = dataStart + size;
+    var eocd = -1;
+    for (var i = bytes.length - 22; i >= 0 && i >= bytes.length - 66000; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
     }
+    var entries = [];
+    if (eocd >= 0) {
+      var count = dv.getUint16(eocd + 10, true);
+      var pos = dv.getUint32(eocd + 16, true);
+      for (var k = 0; k < count && pos + 46 <= bytes.length; k++) {
+        if (dv.getUint32(pos, true) !== 0x02014b50) break;
+        var method = dv.getUint16(pos + 10, true);
+        var compSize = dv.getUint32(pos + 20, true);
+        var nameLen = dv.getUint16(pos + 28, true);
+        var extraLen = dv.getUint16(pos + 30, true);
+        var commentLen = dv.getUint16(pos + 32, true);
+        var localOff = dv.getUint32(pos + 42, true);
+        var name = bytesStr(bytes.subarray(pos + 46, pos + 46 + nameLen));
+        var lNameLen = dv.getUint16(localOff + 26, true);
+        var lExtraLen = dv.getUint16(localOff + 28, true);
+        var dataStart = localOff + 30 + lNameLen + lExtraLen;
+        entries.push({ name: name, method: method,
+          data: bytes.subarray(dataStart, dataStart + compSize) });
+        pos += 46 + nameLen + extraLen + commentLen;
+      }
+      if (entries.length) return entries;
+    }
+    var p2 = 0;
+    while (p2 + 30 <= bytes.length && dv.getUint32(p2, true) === 0x04034b50) {
+      var m2 = dv.getUint16(p2 + 8, true);
+      var size2 = dv.getUint32(p2 + 18, true);
+      var nl2 = dv.getUint16(p2 + 26, true);
+      var el2 = dv.getUint16(p2 + 28, true);
+      var nm2 = bytesStr(bytes.subarray(p2 + 30, p2 + 30 + nl2));
+      var ds2 = p2 + 30 + nl2 + el2;
+      entries.push({ name: nm2, method: m2, data: bytes.subarray(ds2, ds2 + size2) });
+      p2 = ds2 + size2;
+    }
+    return entries;
+  }
+  function unzipStore(bytes) {
+    var files = {};
+    zipEntries(bytes).forEach(function (e) {
+      if (e.method !== 0) throw new Error('zip 内「' + e.name + '」是 deflate 压缩，同步解包不支持；画布导入走异步解包（DecompressionStream）');
+      files[e.name] = e.data;
+    });
     if (!Object.keys(files).length) throw new Error('不是有效的 zip 包（无本地文件头）');
     return files;
+  }
+  /* 异步解包：store + deflate（DecompressionStream），回包不再只收 store zip */
+  function unzipAsync(bytes) {
+    var entries = zipEntries(bytes);
+    if (!entries.length) return Promise.reject(new Error('不是有效的 zip 包（无本地文件头）'));
+    var files = {};
+    return entries.reduce(function (chain, e) {
+      return chain.then(function () {
+        if (e.method === 0) { files[e.name] = e.data; return; }
+        if (e.method !== 8) throw new Error('zip 内「' + e.name + '」压缩方法 ' + e.method + ' 不支持（只支持 store/deflate）');
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error('此浏览器不支持 DecompressionStream，无法解 deflate 回包；请用 zip -0 重新打包');
+        }
+        var stream = new Blob([e.data]).stream()
+          .pipeThrough(new DecompressionStream('deflate-raw'));
+        return new Response(stream).arrayBuffer().then(function (buf) {
+          files[e.name] = new Uint8Array(buf);
+        });
+      });
+    }, Promise.resolve()).then(function () { return files; });
   }
   function mimeFromPath(path) {
     var ext = String(path).split('.').pop().toLowerCase();
@@ -829,6 +1102,18 @@
     } else {
       doc = JSON.parse(bytesStr(bytes));
     }
+    return resultsFromDoc(doc, files);
+  }
+  function parseResultsPackageAsync(bytes, fileName) {
+    var isZip = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4B;
+    if (!isZip) return Promise.resolve(parseResultsPackage(bytes, fileName));
+    return unzipAsync(bytes).then(function (files) {
+      var key = Object.keys(files).filter(function (k) { return /(^|\/)results\.json$/.test(k); })[0];
+      if (!key) throw new Error('回包 zip 里没有 results.json');
+      return resultsFromDoc(JSON.parse(bytesStr(files[key])), files);
+    });
+  }
+  function resultsFromDoc(doc, files) {
     var list = Array.isArray(doc) ? doc : (doc.results || doc.jobs || []);
     if (!Array.isArray(list) || !list.length) throw new Error('results.json 里没有 results 数组');
     var resolve = function (v) {
@@ -850,20 +1135,78 @@
         tailFrame: resolve(r.tail_frame || r.tailFrame),
         seed: r.seed != null ? r.seed : null,
         snapshotId: r.snapshot_id || r.snapshotId || null,
-        machineCheck: r.machineCheck || r.machine_check || r.qc || null,
+        machineCheck: Object.assign({}, r.machineCheck || r.machine_check || r.qc || {},
+          r.duration != null ? { duration: r.duration } : {},
+          r.width != null ? { width: r.width } : {},
+          r.height != null ? { height: r.height } : {}),
+        duration: r.duration != null ? r.duration : null,
         note: r.note || ''
       };
     });
   }
 
-  /* 机器预检（回填时）：只查能查的，查不了标未测不假装 */
+  function dataUrlHeadBytes(v, n) {
+    var m = String(v || '').match(/^data:([^;,]*)(;base64)?,(.*)$/s);
+    if (!m || !m[2]) return null;
+    try { return base64Bytes(m[3].slice(0, Math.ceil((n || 16) * 4 / 3) + 4)); }
+    catch (e) { return null; }
+  }
+  function containerMagic(v) {
+    var b = dataUrlHeadBytes(v, 16);
+    if (!b || b.length < 8) return null;
+    var ascii = function (off, len) {
+      var s = ''; for (var i = 0; i < len; i++) s += String.fromCharCode(b[off + i]); return s;
+    };
+    if (ascii(4, 4) === 'ftyp') return 'mp4'; /* mp4/mov 家族 */
+    if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) return 'webm'; /* EBML */
+    if (b[0] === 0xFF && b[1] === 0xD8) return 'jpeg';
+    if (b[0] === 0x89 && ascii(1, 3) === 'PNG') return 'png';
+    if (ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP') return 'webp';
+    if (ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WAVE') return 'wav';
+    return 'unknown';
+  }
+  /* 机器预检（回填时）：查容器魔数/status/时长比对，查不了标未测不假装 */
   function machineCheckTake(take, cap) {
     var mc = take.machineCheck || {};
     var checks = [];
-    checks.push({ name: '成片本体', ok: !!take.output, note: take.output ? '已回填' : '无成片' });
+    if (take.status === 'failed' || take.status === 'error') {
+      checks.push({ name: '执行状态', ok: false, note: '回包 status=' + take.status + '，直接打回' });
+    }
+    var out = take.output || '';
+    if (!out) checks.push({ name: '成片本体', ok: false, note: '无成片' });
+    else if (/^https?:\/\//.test(out)) {
+      checks.push({ name: '成片本体', ok: false, note: '成片是 http 链接不是本体，无法验魔数，已打回' });
+    } else if (out.indexOf('blob:') === 0) {
+      checks.push({ name: '成片本体', ok: null, note: '本地 blob 成片，魔数未测（转本体后可验）' });
+    } else if (out.indexOf('data:') !== 0) {
+      checks.push({ name: '成片本体', ok: false, note: '成片不是媒体本体（疑似文本/假文件）' });
+    } else {
+      var mime = (out.match(/^data:([^;,]+)/) || [])[1] || '';
+      var magic = containerMagic(out);
+      var expectMagic = mime === 'video/mp4' || mime === 'video/quicktime' ? 'mp4'
+        : mime === 'video/webm' ? 'webm' : null;
+      if (mime.indexOf('video/') !== 0) {
+        checks.push({ name: '成片本体', ok: false, note: '成片 MIME 是 ' + (mime || '未知') + ' 不是视频' });
+      } else if (expectMagic && magic !== expectMagic) {
+        checks.push({ name: '容器魔数', ok: false,
+          note: '声明 ' + mime + ' 但文件头是 ' + (magic || '读不到') + '（ftyp/EBML 对不上，疑似假文件）' });
+      } else {
+        checks.push({ name: '容器魔数', ok: true, note: magic + ' 文件头与 ' + mime + ' 一致' });
+      }
+    }
     checks.push({ name: '尾帧可抽/已带', ok: !!take.tailFrame, note: take.tailFrame ? '回包带尾帧' : '回包未带尾帧，画布可再抽（未测）' });
-    if (mc.duration != null) checks.push({ name: '时长', ok: true, note: mc.duration + 's' });
+    var dur = mc.duration != null ? mc.duration : take.duration;
+    var expectDur = take.expectedDuration;
+    if (dur != null && expectDur) {
+      var diff = Math.abs(dur - expectDur);
+      checks.push({ name: '时长', ok: diff <= Math.max(1, expectDur * 0.25),
+        note: dur + 's（期望 ' + expectDur + 's' + (diff > Math.max(1, expectDur * 0.25) ? '，偏差过大' : '') + '）' });
+    } else if (dur != null) checks.push({ name: '时长', ok: true, note: dur + 's' });
     else checks.push({ name: '时长', ok: null, note: '未测（回包未报）' });
+    if (mc.width != null || mc.height != null) {
+      checks.push({ name: '分辨率', ok: mc.width > 0 && mc.height > 0,
+        note: (mc.width || '?') + '×' + (mc.height || '?') });
+    }
     if (mc.blackFrame != null) checks.push({ name: '黑帧', ok: !mc.blackFrame, note: mc.blackFrame ? '检出黑帧' : '无黑帧' });
     else checks.push({ name: '黑帧', ok: null, note: '未测' });
     if (cap && cap.audioOut) {
@@ -884,7 +1227,13 @@
     effectiveSlots: effectiveSlots, validateGen: validateGen,
     convertPrompt: convertPrompt, refLabels: refLabels, splitSuggestion: splitSuggestion,
     hashStr: hashStr, jobRev: jobRev, buildTaskPackage: buildTaskPackage, sortJobs: sortJobs,
-    zipStore: zipStore, unzipStore: unzipStore, parseResultsPackage: parseResultsPackage,
-    machineCheckTake: machineCheckTake, extFromValue: extFromValue
+    zipStore: zipStore, unzipStore: unzipStore, unzipAsync: unzipAsync,
+    parseResultsPackage: parseResultsPackage, parseResultsPackageAsync: parseResultsPackageAsync,
+    machineCheckTake: machineCheckTake, extFromValue: extFromValue,
+    PACE_PRESETS: PACE_PRESETS, PACE_ORDER: PACE_ORDER, ACCEPT_CHECKLIST: ACCEPT_CHECKLIST,
+    EMPTY_WORDS: EMPTY_WORDS, paceOf: paceOf, paceInjectLine: paceInjectLine,
+    suggestPace: suggestPace, combatScore: combatScore, emptyWordHits: emptyWordHits,
+    estimateShotDuration: estimateShotDuration, planShots: planShots,
+    containerMagic: containerMagic
   };
 });

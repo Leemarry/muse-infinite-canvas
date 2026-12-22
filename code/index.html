@@ -181,9 +181,6 @@
         </div>
       </div>
 
-      <!-- 移动端悬浮缩放角标 -->
-      <div id="zoomPillMobile" class="zoom-pill-mobile">100%</div>
-
       <!-- 桌面端小地图 -->
       <div id="minimapWrap" class="minimap-wrap" title="小地图：点击或拖动定位">
         <canvas id="minimap" width="128" height="84"></canvas>
@@ -255,7 +252,7 @@
         <button class="as-tab" data-astab="skills">技能包</button>
       </div>
       <div id="assistantSplitBody" class="assistant-body">
-        <p class="assistant-note">按<strong>导演视角</strong>（而非技术术语）把创意拆成连贯分镜，自动带上景别、焦段、起势/接触/落点与上集尾帧衔接。本地规则生成，无需外部账号。先拆镜预览（可编辑），确认后再铺到画布，每镜自动建脚本→图片→视频并连好线。</p>
+        <p class="assistant-note">按<strong>导演视角</strong>（而非技术术语）把创意拆成连贯分镜，每镜四格起势/加速/命中/收势+受击反应+轴线方向，防果冻/防慢动作/打击感规则默认注入。本地规则生成，无需外部账号。先拆镜预览（可编辑），确认后再铺到画布，每镜自动建脚本→图片→视频并连好线。</p>
 
         <label class="field-label">当前轨道</label>
         <div class="seg-row" id="assistantTrackSeg">
@@ -280,9 +277,10 @@
           <div>
             <label class="field-label" for="shotPaceSelect">动作节奏</label>
             <select id="shotPaceSelect" class="select-input">
+              <option value="drama">文戏舒缓</option>
+              <option value="normal" selected>正常动作（默认）</option>
               <option value="combat">武打快切</option>
-              <option value="narrative">剧情叙事</option>
-              <option value="ambient">意境慢推</option>
+              <option value="impact">命中慢镜（手动）</option>
             </select>
           </div>
         </div>

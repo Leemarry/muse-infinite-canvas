@@ -15,14 +15,14 @@
   var LEGACY_KEY = 'muse-infinite-canvas-v1';
 
   var NODE_TYPES = {
-    text:     { name: '文本',   desc: '剧情 / 提示词 / 风格契约', w: 290, h: 196, icon: 'text' },
-    image:    { name: '图片',   desc: '首帧 / 三视图 / 场景参考', w: 300, h: 248, icon: 'image' },
-    video:    { name: '视频',   desc: '首尾帧 / 运镜参考出片',   w: 332, h: 266, icon: 'video' },
-    audio:    { name: '音频',   desc: '旁白 / 音效 / 环境音',     w: 280, h: 126, icon: 'audio' },
-    script:   { name: '脚本',   desc: '分镜 / 起势接触落点表',   w: 296, h: 214, icon: 'script' },
-    upload:   { name: '上传',   desc: '本地图/片/音参考输入',     w: 280, h: 212, icon: 'upload' },
-    compose:  { name: '合成',   desc: '多段视频选段合成成片',   w: 332, h: 266, icon: 'film' },
-    director: { name: '导演台', desc: '3D 素体走位 / 运镜双输出', w: 332, h: 248, icon: 'cube' }
+    text:     { name: '文本',   desc: '剧情 / 提示词 / 风格契约', w: 288, h: 192, icon: 'text' },
+    image:    { name: '图片',   desc: '首帧 / 三视图 / 场景参考', w: 304, h: 248, icon: 'image' },
+    video:    { name: '视频',   desc: '首尾帧 / 运镜参考出片',   w: 336, h: 264, icon: 'video' },
+    audio:    { name: '音频',   desc: '旁白 / 音效 / 环境音',     w: 288, h: 128, icon: 'audio' },
+    script:   { name: '脚本',   desc: '分镜 / 起势接触落点表',   w: 288, h: 208, icon: 'script' },
+    upload:   { name: '上传',   desc: '本地图/片/音参考输入',     w: 288, h: 208, icon: 'upload' },
+    compose:  { name: '合成',   desc: '多段视频选段合成成片',   w: 336, h: 264, icon: 'film' },
+    director: { name: '导演台', desc: '3D 素体走位 / 运镜双输出', w: 336, h: 248, icon: 'cube' }
   };
   var TYPE_ORDER = ['text', 'image', 'video', 'audio', 'script', 'upload', 'compose', 'director'];
   var INPUT_ROLES = ['首帧', '尾帧', '参考图', '参考视频', '参考音频', '提示词', '脚本', '音频', '构图', '选段'];
@@ -79,7 +79,7 @@
     { id: 'p1', cat: '风格契约', title: '东方暗金写实电影', body: '东方暗金写实电影质感，暖金逆光穿云体积光，低饱和玄铁灰配暖橙火光，胶片颗粒感，16:9，无字幕无水印。' },
     { id: 'p2', cat: '三视图',   title: '角色标准三视图基准', body: '纯浅灰背景角色设定三视图（正面、侧面、背面），同比例站立，面部与发型五官清晰一致，服装纹理与配饰完整，无文字无水印，作为后续全剧唯一参考基准。' },
     { id: 'p3', cat: '武打',     title: '起势→接触→落点快切', body: '动作起势：压低重心右脚蹬地蓄力；接触瞬间：横扫击中格挡兵器火星四溅并微震；落点收势：借反冲后滑半步稳住。2.0秒快切，手持跟拍甩镜，禁止慢悠悠站桩对挥。' },
-    { id: 'p4', cat: '风景意境', title: '六段式空镜慢推', body: '【主体】清晨冷杉山谷与薄雾【光影】低角度暖金晨光穿云柱【景别】远景→中景【运镜】24mm 缓慢稳定前推【节奏】6秒舒缓呼吸感【约束】电影感无字幕无水印。' },
+    { id: 'p4', cat: '风景意境', title: '六段式空镜慢推', body: '【主体】清晨冷杉山谷与薄雾【光影】低角度暖金晨光穿云柱【景别】远景→中景【运镜】24mm 缓慢稳定前推【节奏】6秒舒缓呼吸感【约束】写实光影无字幕无水印。' },
     { id: 'p5', cat: '衔接',     title: '尾帧接首帧连续镜头', body: '严格延续上一镜尾帧的人物位置、朝向、持物与光影色温，动作自然衔接无跳切，镜头平滑过渡，5秒，16:9，无文字水印。' }
   ];
 
@@ -103,6 +103,8 @@
     infinity:    svg('<path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"/>'),
     sidebar:     svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>'),
     chevronLeft: svg('<path d="M15 18l-6-6 6-6"/>'),
+    chevronRight: svg('<path d="M9 6l6 6-6 6"/>'),
+    chevronDown: svg('<path d="M6 9l6 6 6-6"/>'),
     plus:        svg('<path d="M12 5v14M5 12h14"/>'),
     minus:       svg('<path d="M5 12h14"/>'),
     x:           svg('<path d="M6 6l12 12M18 6L6 18"/>'),
@@ -165,6 +167,11 @@
     };
     if (extra) Object.keys(extra).forEach(function (k) { n[k] = extra[k]; });
     return n;
+  }
+  // idb: 引用不是可渲染地址，hydration 前显示占位，绝不把 idb: 塞进 src（控制台报错）
+  function safeMediaSrc(v) {
+    v = String(v || '');
+    return /^(data:|blob:|https?:)/.test(v) ? v : '';
   }
   function makeEdge(from, fromPort, to, toPort, role, style) {
     return { id: uid('e'), from: from, fromPort: fromPort || 'out', to: to, toPort: toPort || 'in', role: role || '', style: style || '' };
@@ -270,7 +277,7 @@
 
   /* 三主题：手动选择（新键）> 手机默认暖纸 / 桌面默认黑白经典。默认不写新键。 */
   function isMobileLike() {
-    return window.innerWidth <= 760 ||
+    return window.innerWidth <= 768 ||
       (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 1024);
   }
   function resolveTheme() {
@@ -462,10 +469,32 @@
   }
   function passNode(n, silent) {
     if (!n) return;
+    var forced = false;
+    if (n.type === 'video' && VS && !silent) {
+      var t0 = activeTake(n);
+      if (t0 && t0.outputVideo && !t0.machineCheck) {
+        t0.machineCheck = VS.machineCheckTake(
+          { output: t0.outputVideo, tailFrame: t0.tailFrameDataUrl, expectedDuration: genCfg(n).durationSec },
+          VS.caps(genCfg(n).model));
+      }
+      var mcOk = !!(t0 && t0.outputVideo && t0.machineCheck && t0.machineCheck.ok);
+      if (!mcOk) {
+        if (!window.confirm('这个视频节点还没有通过机器预检的成片 take（空节点或预检不过）。\n' +
+          '强制通过会标注「强制通过」，下游尾帧可能不可靠。仍要强制通过？')) {
+          return toast('已取消通过：先生成/导入回包并过机器预检');
+        }
+        forced = true;
+      }
+      var checks = genCfg(n).acceptChecks || {};
+      var unchecked = VS.ACCEPT_CHECKLIST.filter(function (c) { return !checks[c.id]; });
+      if (unchecked.length && !window.confirm('验收清单还有 ' + unchecked.length + ' 项未勾：' +
+        unchecked.map(function (c) { return c.label; }).join('、') + '\n仍要通过？')) return;
+    }
     var t = activeTake(n);
-    if (t) { t.status = 'passed'; t.rejectCat = null; }
+    if (t) { t.status = 'passed'; t.rejectCat = null; if (forced) t.forcedPass = true; }
     var wasPassed = n.evalStatus === 'passed';
-    n.evalStatus = 'passed'; n.badge = '已通过';
+    n.config = n.config || {}; n.config.forcedPass = forced;
+    n.evalStatus = 'passed'; n.badge = forced ? '已通过·强制' : '已通过';
     var g = n.config && n.config.gen; if (g) { g.staleReason = null; }
     renderNodes(); renderSelectionBar(); save();
     if (editingNodeId === n.id) openEditPanel(n.id);
@@ -494,6 +523,14 @@
       if (cat === 'random') g.seed = Math.floor(Math.random() * 1000000000);
       if (cat === 'quality') g.resTier = g.resTier === 'draft' ? 'std' : 'hero';
       if (cat === 'identity') { g.mode = 'ref'; g.modeLocked = true; if (g.model === 'h3-fl2va') g.model = 'h3-ref2va'; }
+      if (cat === 'jelly' || cat === 'slowmo' || cat === 'noimpact') {
+        g.pace = 'combat'; /* 只改节奏变量：武打档+压时长，防果冻/防慢动作/补打击感注入 */
+        if (g.durationSec > 2.5) { g.durationSec = 2; g.duration = '2s'; }
+      }
+      if (cat === 'axis') {
+        g.promptSrc.limits = (g.promptSrc.limits ? g.promptSrc.limits + '；' : '') +
+          '轴线锁定：主角画面左侧面朝右、对手右侧面朝左，运动方向左→右跨镜不变';
+      }
       if (g.rejectCount > VS.MAX_AUTO_RERUNS) {
         n.badge = '打回超限·等人定方向';
         toast('已打回 ' + g.rejectCount + ' 次，超过自动重跑上限 ' + VS.MAX_AUTO_RERUNS + '，停下报 Nathan 定方向');
@@ -509,23 +546,71 @@
       (staleList.length ? '；下游 ' + staleList.length + ' 个已标过期' : ''));
   }
   /* 导出任务包（单节点或全集视频）：素材本体进 zip，锁定/报错跳过并列清单 */
-  function resolveBlobValues(inputs) {
-    var jobs = inputs.filter(function (i) { return i.value && String(i.value).indexOf('blob:') === 0; })
-      .map(function (i) {
-        return fetch(i.value).then(function (r) { return r.blob(); }).then(function (b) {
-          return new Promise(function (res) {
-            var rd = new FileReader();
-            rd.onload = function () { i.resolvedValue = String(rd.result); res(); };
-            rd.onerror = function () { res(); };
-            rd.readAsDataURL(b);
-          });
-        }).catch(function () {});
+  function blobToDataUrl(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('fetch ' + r.status);
+      return r.blob();
+    }).then(function (b) {
+      return new Promise(function (res, rej) {
+        var rd = new FileReader();
+        rd.onload = function () { res(String(rd.result)); };
+        rd.onerror = function () { rej(new Error('读取素材失败')); };
+        rd.readAsDataURL(b);
       });
+    });
+  }
+  function persistBlobValue(v) {
+    if (typeof v === 'string' && v.indexOf('blob:') === 0) {
+      return blobToDataUrl(v).catch(function () { return v; });
+    }
+    return Promise.resolve(v);
+  }
+  /* 把每个输入解析成本体 dataURL：blob/http 抓取转本体（失败留原值由校验拦截），
+   * idb: 引用从 IndexedDB 取本体，首/尾槽来自视频节点时抽正式尾帧图（不把视频塞进图片槽） */
+  function resolveInputValues(inputs, forNode) {
+    var jobs = inputs.map(function (i) {
+      var v = String(i.value || '');
+      var fromN = nodeById(i.fromId);
+      var isFrameSlot = i.role === '首帧' || i.role === '尾帧';
+      if (isFrameSlot && fromN && (fromN.type === 'video' || fromN.type === 'compose') &&
+          v.indexOf('data:image') !== 0) {
+        return new Promise(function (res) {
+          extractFrameDataUrl(fromN, 'last', function (dataUrl) {
+            if (dataUrl) { i.resolvedValue = dataUrl; i.hasOutput = true; }
+            res();
+          });
+        });
+      }
+      if (v.indexOf('idb:') === 0) {
+        return idbGet(v.slice(4)).then(function (val) {
+          if (val) { i.resolvedValue = val; i.hasOutput = true; }
+        });
+      }
+      if (v.indexOf('blob:') === 0 || /^https?:\/\//.test(v)) {
+        return blobToDataUrl(v).then(function (dataUrl) {
+          i.resolvedValue = dataUrl; i.hasOutput = true;
+        }).catch(function () { /* 留 http/blob 原值，校验层拦截报假素材 */ });
+      }
+      return Promise.resolve();
+    });
     return Promise.all(jobs);
   }
+  function resolveBlobValues(inputs) { return resolveInputValues(inputs); }
   function preparedForNode(n) {
     var inputs = incomingInputs(n.id);
-    return resolveBlobValues(inputs).then(function () {
+    /* 旧数据 @引用素材库素材没建边时，导出带本体（新引用已建边，见 insertGenRef） */
+    var g0 = genCfg(n);
+    (g0.refs || []).forEach(function (r) {
+      if (r.kind !== 'asset') return;
+      if (inputs.some(function (i) { return i.fromId === r.id; })) return;
+      var asset = (proj().assets || []).filter(function (a) { return a.id === r.id; })[0];
+      if (asset && !asset.preview) {
+        inputs.push({ edgeId: 'asset-' + asset.id, fromId: asset.id, fromTitle: asset.name,
+          fromType: 'upload', role: '参考图', order: 90, refUse: '', trim: null,
+          kind: asset.kind, hasOutput: !!asset.value, value: asset.value || '' });
+      }
+    });
+    return resolveInputValues(inputs, n).then(function () {
       var g = genCfg(n);
       var slots = VS.deriveSlots(inputs);
       var dep = upstreamDependency(n);
@@ -534,6 +619,7 @@
         stale: n.evalStatus === 'stale' });
       var converted = VS.convertPrompt({ gen: g, prompt: n.prompt, effective: v.effective,
         mode: v.mode, effectiveDuration: v.effectiveDuration, effectiveRatio: v.effectiveRatio,
+        styleContract: proj().styleContract || '',
         styleFrag: ['style', 'color', 'comp'].map(function (k) { return g[k] && g[k].frag; }).filter(Boolean).join('；') });
       var snapTake = activeTake(n);
       return { node: n, gen: g, validation: v, converted: converted,
@@ -549,12 +635,18 @@
     /* 依赖上游不在包内时一并带上（depends_on 须在 jobs 内） */
     var set = {};
     vids.forEach(function (n) { set[n.id] = n; });
+    var passedUpstream = [];
     var grew = true;
     while (grew) {
       grew = false;
       Object.keys(set).forEach(function (id) {
         var dep = upstreamDependency(set[id]);
-        if (dep && !set[dep.upstream.id]) { set[dep.upstream.id] = dep.upstream; grew = true; }
+        if (dep && !set[dep.upstream.id]) {
+          if (dep.upstream.evalStatus === 'passed') {
+            /* 已通过上游不重跑：只带尾帧作下游首帧（prepared 时抽正式尾帧） */
+            if (passedUpstream.indexOf(dep.upstream.title) < 0) passedUpstream.push(dep.upstream.title);
+          } else { set[dep.upstream.id] = dep.upstream; grew = true; }
+        }
       });
     }
     var all = Object.keys(set).map(function (id) { return set[id]; });
@@ -585,6 +677,7 @@
       renderNodes(); save();
       toast('已导出任务包 ' + pkg.jobs.length + ' 条（含素材本体 ' +
         pkg.manifest.assets.length + ' 个' +
+        (passedUpstream.length ? '；已通过上游不重跑（只带尾帧）：' + passedUpstream.join('、') : '') +
         (pkg.skipped.length ? '；跳过 ' + pkg.skipped.length + ' 个：' +
           pkg.skipped.map(function (x) { return x.title; }).join('、') : '') + '）');
     }).catch(function (e) { toast('导出失败：' + (e && e.message || e)); });
@@ -593,7 +686,8 @@
   function importResultsPackage(file) {
     if (!VS || !file) return;
     file.arrayBuffer().then(function (buf) {
-      var results = VS.parseResultsPackage(new Uint8Array(buf), file.name);
+      return VS.parseResultsPackageAsync(new Uint8Array(buf), file.name);
+    }).then(function (results) {
       var done = [], stale = [], missing = [];
       results.forEach(function (r) {
         var n = nodeById(r.id);
@@ -602,6 +696,7 @@
         var revMismatch = (r.rev && g.lastExportRev && r.rev !== g.lastExportRev) ||
           (r.hash && g.lastExportHash && r.hash !== g.lastExportHash);
         var cap = VS.caps(g.model);
+        r.expectedDuration = g.durationSec;
         var mc = VS.machineCheckTake(r, cap);
         var take = addTake(n, {
           model: g.model, mode: validateNode(n) ? validateNode(n).mode : g.mode,
@@ -610,7 +705,7 @@
           inputRefs: incomingInputs(n.id).map(function (i) {
             return { role: i.role, label: i.fromTitle, fromId: i.fromId }; }),
           outputVideo: r.output, tailFrameDataUrl: r.tailFrame,
-          status: revMismatch ? 'stale' : (mc.ok ? 'review' : 'rejected'),
+          status: revMismatch ? 'stale' : (mc.ok && r.status !== 'failed' ? 'review' : 'rejected'),
           rejectCat: mc.ok ? null : 'machine',
           machineCheck: mc, snapshotId: r.snapshotId, rev: r.rev, hash: r.hash,
           staleInput: !!revMismatch, note: r.note || ''
@@ -714,49 +809,179 @@
     });
   }
 
+  /* ================= IndexedDB 媒体本体库 =================
+   * localStorage 只存结构+idb:引用，媒体本体（dataURL）迁 IndexedDB，
+   * 真实视频不再撑爆 5MB 配额；旧数据首次保存自动迁移不丢。
+   * blob: 产物在入节点前转 dataURL（见 runNode/runCompose），不持久化 blob 地址。 */
+  var idbPromise = null;
+  function idbOpen() {
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise(function (res) {
+      try {
+        if (!window.indexedDB) return res(null);
+        var rq = indexedDB.open('muse-canvas-media-v1', 1);
+        rq.onupgradeneeded = function () { rq.result.createObjectStore('media'); };
+        rq.onsuccess = function () { res(rq.result); };
+        rq.onerror = function () { res(null); };
+      } catch (e) { res(null); }
+    });
+    return idbPromise;
+  }
+  function idbPut(key, val) {
+    return idbOpen().then(function (db) {
+      if (!db) return false;
+      return new Promise(function (res) {
+        try {
+          var tx = db.transaction('media', 'readwrite');
+          tx.objectStore('media').put(val, key);
+          tx.oncomplete = function () { res(true); };
+          tx.onerror = function () { res(false); };
+        } catch (e) { res(false); }
+      });
+    });
+  }
+  function idbGet(key) {
+    return idbOpen().then(function (db) {
+      if (!db) return null;
+      return new Promise(function (res) {
+        try {
+          var rq = db.transaction('media', 'readonly').objectStore('media').get(key);
+          rq.onsuccess = function () { res(rq.result || null); };
+          rq.onerror = function () { res(null); };
+        } catch (e) { res(null); }
+      });
+    });
+  }
+  function mediaKey(v) {
+    var mid = Math.floor(v.length / 2);
+    var sample = v.length + '|' + v.slice(0, 65536) + v.slice(mid, mid + 65536) + v.slice(-65536);
+    var h1 = 2166136261, h2 = 5381;
+    for (var i = 0; i < sample.length; i++) {
+      var c = sample.charCodeAt(i);
+      h1 ^= c; h1 = Math.imul(h1, 16777619);
+      h2 = ((h2 << 5) + h2 + c) | 0;
+    }
+    return 'm' + (h1 >>> 0).toString(16) + '-' + (h2 >>> 0).toString(16) + '-' + v.length;
+  }
+  function isMediaDataUrl(v) {
+    return typeof v === 'string' && v.length > 30000 && /^data:(image|video|audio)\//.test(v);
+  }
+  /* 克隆对象里的大媒体换成 idb:引用，返回待入库清单（不改内存原对象） */
+  function externalizeMedia(root) {
+    var puts = [], seen = {};
+    (function walk(o) {
+      if (!o || typeof o !== 'object') return;
+      Object.keys(o).forEach(function (k) {
+        var v = o[k];
+        if (isMediaDataUrl(v)) {
+          var key = mediaKey(v);
+          if (!seen[key]) { seen[key] = true; puts.push([key, v]); }
+          o[k] = 'idb:' + key;
+        } else if (v && typeof v === 'object') walk(v);
+      });
+    })(root);
+    return puts;
+  }
+  /* idb:引用回填本体；本体找不到标 mediaLost（节点显示「本体已丢」） */
+  function hydrateMediaIn(root) {
+    var jobs = [];
+    (function walk(o, parent, key) {
+      if (typeof o === 'string' && o.indexOf('idb:') === 0 && parent) {
+        jobs.push(idbGet(o.slice(4)).then(function (val) {
+          if (val) parent[key] = val;
+          else { parent[key] = null; parent.mediaLost = true; }
+        }));
+        return;
+      }
+      if (!o || typeof o !== 'object') return;
+      Object.keys(o).forEach(function (k) { walk(o[k], o, k); });
+    })(root, null, null);
+    return Promise.all(jobs);
+  }
+  function markMediaLostBadges() {
+    state.projects.forEach(function (pr) {
+      (pr.episodes || []).forEach(function (e) {
+        (e.nodes || []).forEach(function (n) {
+          if (n.mediaLost || (n.output && n.output.mediaLost)) n.badge = '本体已丢·需重新生成/上传';
+        });
+      });
+      (pr.assets || []).forEach(function (a) { if (a.mediaLost) a.name = a.name + '（本体已丢）'; });
+    });
+  }
+
   var saveTimer = null;
   function save() {
     var el = $('saveState');
     if (el) el.textContent = '保存中…';
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); if (el) el.textContent = '已保存'; }
-      catch (e) {
-        /* 配额兜底：剔除超大 dataURL 后重试，保住项目结构不丢；媒体本体需下载备份 */
+    saveTimer = setTimeout(persistState, 220);
+  }
+  function persistState() {
+    var el = $('saveState');
+    var clone;
+    try { clone = JSON.parse(JSON.stringify(state)); } catch (e) { return; }
+    var puts = externalizeMedia(clone);
+    var writeSlim = function () {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(clone));
+        if (el) el.textContent = puts.length ? '已保存（媒体在 IndexedDB）' : '已保存';
+      } catch (e) {
+        /* 配额兜底：剔除仍内嵌的超大 dataURL，剥离处标 mediaLost 保住结构 */
         try {
-          var slim = JSON.parse(JSON.stringify(state));
           (function strip(o) {
             if (!o || typeof o !== 'object') return;
             Object.keys(o).forEach(function (k) {
               var v = o[k];
-              if (typeof v === 'string' && v.indexOf('data:') === 0 && v.length > 300000) o[k] = '';
-              else strip(v);
+              if (typeof v === 'string' && v.indexOf('data:') === 0 && v.length > 300000) {
+                o[k] = ''; o.mediaLost = true;
+              } else strip(v);
             });
-          })(slim);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+          })(clone);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(clone));
           if (el) el.textContent = '已保存（大媒体未入库）';
-          toast('本地存储已满：项目结构已保存，超大媒体未入库，请及时下载成品备份');
+          toast('本地存储已满：项目结构已保存，超大媒体未入库并已标注，请及时下载成品备份');
         } catch (e2) { if (el) el.textContent = '空间已满'; toast('本地存储已满，请删除大文件素材'); }
       }
-    }, 220);
+    };
+    if (puts.length) {
+      Promise.all(puts.map(function (kv) { return idbPut(kv[0], kv[1]); })).then(function (results) {
+        if (results.some(function (r) { return !r; })) {
+          /* IndexedDB 不可用：回退旧行为内嵌 localStorage，绝不写指向不存在本体的引用 */
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            if (el) el.textContent = '已保存';
+          } catch (e) { writeSlim(); }
+        } else writeSlim();
+      });
+    } else writeSlim();
+  }
+  function historySnapshot() {
+    var clone = JSON.parse(JSON.stringify(state.projects));
+    var puts = externalizeMedia(clone);
+    puts.forEach(function (kv) { idbPut(kv[0], kv[1]); });
+    return JSON.stringify(clone);
   }
   function pushHistory() {
-    undoStack.push(JSON.stringify(state.projects));
+    undoStack.push(historySnapshot());
     if (undoStack.length > 40) undoStack.shift();
     redoStack = [];
     updateUndoBtns();
   }
   function undo() {
     if (!undoStack.length) return toast('没有可撤销操作');
-    redoStack.push(JSON.stringify(state.projects));
+    redoStack.push(historySnapshot());
     state.projects = JSON.parse(undoStack.pop()); migrateState(state);
-    renderWorkspace(); save(); toast('已撤销');
+    renderWorkspace();
+    hydrateMediaIn(state.projects).then(function () { markMediaLostBadges(); renderWorkspace(); save(); });
+    toast('已撤销');
   }
   function redo() {
     if (!redoStack.length) return toast('没有可重做操作');
-    undoStack.push(JSON.stringify(state.projects));
+    undoStack.push(historySnapshot());
     state.projects = JSON.parse(redoStack.pop()); migrateState(state);
-    renderWorkspace(); save(); toast('已重做');
+    renderWorkspace();
+    hydrateMediaIn(state.projects).then(function () { markMediaLostBadges(); renderWorkspace(); save(); });
+    toast('已重做');
   }
   function updateUndoBtns() {
     if ($('undoBtn')) $('undoBtn').disabled = !undoStack.length;
@@ -845,6 +1070,8 @@
           '<div class="proj-actions">' +
             '<button class="btn btn-brand" data-enter="' + esc(p.id) + '">进入画布 →</button>' +
             '<button class="btn btn-ghost" data-assets="' + esc(p.id) + '">素材库</button>' +
+            '<button class="btn btn-ghost" data-rename-proj="' + esc(p.id) + '" title="改名">改名</button>' +
+            '<button class="btn btn-ghost danger" data-del-proj="' + esc(p.id) + '" title="删除项目">删除</button>' +
           '</div>' +
         '</div>';
       grid.appendChild(card);
@@ -862,6 +1089,26 @@
     });
     grid.querySelectorAll('[data-assets]').forEach(function (b) {
       b.onclick = function () { state.activeProjectId = b.getAttribute('data-assets'); showView('assets'); };
+    });
+    grid.querySelectorAll('[data-rename-proj]').forEach(function (b) {
+      b.onclick = function () {
+        var pr = state.projects.filter(function (x) { return x.id === b.getAttribute('data-rename-proj'); })[0];
+        if (!pr) return;
+        var name = window.prompt('项目改名：', pr.name);
+        if (name && name.trim()) { pr.name = name.trim(); renderHome(); save(); toast('已改名「' + pr.name + '」'); }
+      };
+    });
+    grid.querySelectorAll('[data-del-proj]').forEach(function (b) {
+      b.onclick = function () {
+        var pr = state.projects.filter(function (x) { return x.id === b.getAttribute('data-del-proj'); })[0];
+        if (!pr) return;
+        if (state.projects.length <= 1) return toast('至少保留一个项目');
+        if (!window.confirm('删除项目「' + pr.name + '」及其全部分集/素材？此操作可撤销（Ctrl+Z）。')) return;
+        pushHistory();
+        state.projects = state.projects.filter(function (x) { return x.id !== pr.id; });
+        if (state.activeProjectId === pr.id) state.activeProjectId = state.projects[0].id;
+        renderHome(); save(); toast('已删除项目「' + pr.name + '」');
+      };
     });
     hydrateIcons(grid);
   }
@@ -920,16 +1167,42 @@
     var p = proj(), activeEp = ep();
     var list = $('episodeList'); list.innerHTML = '';
     p.episodes.forEach(function (item) {
-      var b = document.createElement('button');
+      var b = document.createElement('div');
       b.className = 'ep-item' + (item.id === activeEp.id ? ' active' : '');
-      b.innerHTML = icon('film') + '<div class="ep-item-text"><span class="ep-item-title">' + esc(item.name) + '</span><span class="ep-item-sub">' + item.nodes.length + ' 节点 · ' + esc(item.sub || '分集画布') + '</span></div>';
-      b.onclick = function () {
+      b.setAttribute('role', 'button'); b.tabIndex = 0;
+      b.innerHTML = icon('film') + '<div class="ep-item-text"><span class="ep-item-title">' + esc(item.name) +
+        '</span><span class="ep-item-sub">' + item.nodes.length + ' 节点 · ' + esc(item.sub || '分集画布') + '</span></div>' +
+        '<button type="button" class="ep-op" data-ep-rename="' + esc(item.id) + '" title="改名" aria-label="分集改名">' + icon('pencil') + '</button>' +
+        '<button type="button" class="ep-op danger" data-ep-del="' + esc(item.id) + '" title="删除分集" aria-label="删除分集">' + icon('trash') + '</button>';
+      b.onclick = function (e) {
+        if (e.target.closest('[data-ep-rename],[data-ep-del]')) return;
         p.activeEpisodeId = item.id; selectedNodeId = null; selectedEdgeId = null; closeEditPanel();
         closeMobileDrawer();
         if (state.viewMode !== 'canvas') showView('canvas'); else { renderWorkspace(); fitAll(); }
         save();
       };
       list.appendChild(b);
+    });
+    list.querySelectorAll('[data-ep-rename]').forEach(function (btn) {
+      btn.onclick = function () {
+        var item = p.episodes.filter(function (x) { return x.id === btn.getAttribute('data-ep-rename'); })[0];
+        if (!item) return;
+        var name = window.prompt('分集改名：', item.name);
+        if (name && name.trim()) { item.name = name.trim(); renderWorkspace(); save(); toast('已改名「' + item.name + '」'); }
+      };
+    });
+    list.querySelectorAll('[data-ep-del]').forEach(function (btn) {
+      btn.onclick = function () {
+        var item = p.episodes.filter(function (x) { return x.id === btn.getAttribute('data-ep-del'); })[0];
+        if (!item) return;
+        if (p.episodes.length <= 1) return toast('至少保留一集');
+        if (!window.confirm('删除分集「' + item.name + '」及其节点？此操作可撤销（Ctrl+Z）。')) return;
+        pushHistory();
+        p.episodes = p.episodes.filter(function (x) { return x.id !== item.id; });
+        if (p.activeEpisodeId === item.id) p.activeEpisodeId = p.episodes[0].id;
+        selectedNodeId = null; closeEditPanel(); closeGenPanel();
+        renderWorkspace(); save(); toast('已删除分集「' + item.name + '」');
+      };
     });
 
     var assets = p.assets || [];
@@ -1012,7 +1285,6 @@
     document.documentElement.style.setProperty('--port-scale', String(clamp(1 / view.scale, 1, 2.4)));
     var pct = Math.round(view.scale * 100) + '%';
     if ($('zoomLabel')) $('zoomLabel').textContent = pct;
-    if ($('zoomPillMobile')) $('zoomPillMobile').textContent = pct;
     if (typeof positionGenPanel === 'function') positionGenPanel();
     if (typeof updateReturnNodeBtn === 'function') updateReturnNodeBtn();
   }
@@ -1160,20 +1432,20 @@
           '</div>';
       } else if (n.type === 'audio') {
         inner = n.output && n.output.kind === 'audio' && n.output.value
-          ? '<div class="node-audio-box"><audio controls src="' + esc(n.output.value) + '"></audio></div>'
+          ? '<div class="node-audio-box"><audio controls src="' + esc(safeMediaSrc(n.output.value)) + '"></audio></div>'
           : '<div class="node-prompt-box"><div class="node-prompt">' + esc(n.prompt || '点击编辑配音/音效提示词') + '</div></div>';
       } else if (n.type === 'compose') {
         var segCount = incomingRefs.filter(function (e) { return e.role === '选段'; }).length; // 音频等非选段边不算段数
         inner = '<div class="node-media">' +
           (n.output && n.output.kind === 'video' && n.output.value
-            ? '<video preload="metadata" src="' + esc(n.output.value) + '" controls muted playsinline></video>'
+            ? '<video preload="metadata" src="' + esc(safeMediaSrc(n.output.value)) + '" controls muted playsinline></video>'
             : '<div class="node-media-ph ph-compose"><span class="node-media-pill">选段合成</span>' + icon('film') +
               '<span style="font-size:11px;opacity:.9">已连入 ' + segCount + ' 段 · 按连线顺序合成</span></div>') +
           '</div>' + (n.prompt ? '<div class="node-prompt" style="-webkit-line-clamp:2">' + esc(n.prompt) + '</div>' : '');
       } else {
         var mediaHtml = '';
-        if (n.output && n.output.kind === 'video' && n.output.value) mediaHtml = '<video preload="metadata" src="' + esc(n.output.value) + '" controls muted playsinline></video>';
-        else if ((n.output && n.output.kind === 'image' && n.output.value) || n.outputImage) mediaHtml = '<img loading="lazy" decoding="async" src="' + esc(n.output.value || n.outputImage) + '" alt="">';
+        if (n.output && n.output.kind === 'video' && safeMediaSrc(n.output.value)) mediaHtml = '<video preload="metadata" src="' + esc(n.output.value) + '" controls muted playsinline></video>';
+        else if (safeMediaSrc(n.output && n.output.value) || safeMediaSrc(n.outputImage)) mediaHtml = '<img loading="lazy" decoding="async" src="' + esc(safeMediaSrc(n.output && n.output.value) || safeMediaSrc(n.outputImage)) + '" alt="">';
         else {
           var ph = (n.config && n.config.ph) || (n.type === 'video' ? 'ph-vid' : 'ph-img');
           var pill = (n.config && n.config.pill) || (n.type === 'video' ? '16:9 · 视频' : '16:9 · 图片');
@@ -1198,8 +1470,8 @@
 
       var ports = '<span class="port port-in" data-port="in" title="输入端口"></span>';
       if (n.id === selectedNodeId) {
-        ports += '<button type="button" class="plus-handle plus-left" data-plus="left" title="添加上游节点并连线">+</button>' +
-                 '<button type="button" class="plus-handle plus-right" data-plus="right" title="引用该节点生成下游">+</button>';
+        ports += '<button type="button" class="plus-handle plus-left" data-plus="left" title="添加上游节点并连线" aria-label="添加上游节点">' + icon('plus') + '</button>' +
+                 '<button type="button" class="plus-handle plus-right" data-plus="right" title="引用该节点生成下游" aria-label="引用生成下游">' + icon('plus') + '</button>';
       }
       if (n.type === 'director') {
         ports += '<span class="port port-out-image" data-port="out-image" title="输出构图图"></span><span class="port-label port-label-image">构图</span>' +
@@ -1466,13 +1738,29 @@
     return obj;
   }
   function exportProjectBackup() {
+    var clone = JSON.parse(JSON.stringify(proj()));
+    hydrateMediaIn(clone).then(function () {
+      var blobJobs = [];
+      (function walk(o) {
+        if (!o || typeof o !== 'object') return;
+        Object.keys(o).forEach(function (k) {
+          var v = o[k];
+          if (typeof v === 'string' && v.indexOf('blob:') === 0) {
+            blobJobs.push(persistBlobValue(v).then(function (dataUrl) { o[k] = dataUrl; }));
+          } else if (v && typeof v === 'object') walk(v);
+        });
+      })(clone);
+      return Promise.all(blobJobs);
+    }).then(function () { finishExportBackup(clone); });
+  }
+  function finishExportBackup(clone) {
     var counter = { n: 0 };
     var backup = {
       备份版本: 1, 类型: 'muse-infinite-canvas-project',
       导出时间: new Date().toISOString(),
-      说明: '含项目/分集/节点/连线/素材引用；dataURL 素材已内嵌。blob 临时地址无法导出，已置空并计数，导入后需重新生成对应成品。大视频建议另行下载成品保存。',
+      说明: '含项目/分集/节点/连线/素材引用；媒体本体（IndexedDB/blob 已转）内嵌 dataURL。转不回来的临时地址已置空并计数。大视频建议另行下载成品保存。',
       失效临时地址数: 0,
-      项目: sanitizeForExport(JSON.parse(JSON.stringify(proj())), counter),
+      项目: sanitizeForExport(clone, counter),
       提示词库: state.prompts, 经验账: state.lessons, 任务记录: state.tasks
     };
     backup.失效临时地址数 = counter.n;
@@ -1503,6 +1791,7 @@
         migrateState({ projects: [copy] });
         state.projects.unshift(copy);
         state.activeProjectId = copy.id;
+        hydrateMediaIn(copy).then(function () { markMediaLostBadges(); renderWorkspace(); save(); });
         showView('canvas');
         toast('已导入项目「' + copy.name + '」（未覆盖现有项目）');
       } catch (e) {
@@ -1610,7 +1899,8 @@
       项目: proj().name, 分集: ep().name, 节点ID: node.id, 节点标题: node.title,
       提示词: node.prompt || '',
       引用链: inputs.map(function (i) { return '←' + i.role + '·' + i.fromTitle + (i.hasOutput ? '（有成品）' : '（无成品）'); }),
-      合成顺序: inputs.map(function (i, idx) { return (idx + 1) + '. ' + i.fromTitle; }),
+      合成顺序: inputs.filter(function (i) { return i.role === '选段'; })
+        .map(function (i, idx) { return (idx + 1) + '. ' + i.fromTitle; }),
       生成时间: new Date().toISOString(),
       执行说明: '浏览器内未能真合成（' + reason + '）。请 Muse 用 FFmpeg 按连入顺序合成各段视频（保留音轨）为一条 MP4 后回填本节点。'
     };
@@ -1620,16 +1910,28 @@
     setTimeout(function () { URL.revokeObjectURL(u); }, 3000);
     return sheet;
   }
+  function composeSegments(node) {
+    /* 只认「选段」边，按 edge.order 排序（段序可在编辑面板上移/下移） */
+    return ep().edges.filter(function (e) { return e.to === node.id && e.role === '选段'; })
+      .sort(function (a, b) { return (a.order == null ? 999 : a.order) - (b.order == null ? 999 : b.order); })
+      .map(function (e) {
+        var fn = nodeById(e.from);
+        return { edge: e, fromId: e.from, title: fn ? fn.title : '上游',
+          url: fn ? ((fn.output && fn.output.kind === 'video' && fn.output.value) || fn.outputVideo || null) : null };
+      });
+  }
   function runCompose(node, inputs, opts) {
     opts = opts || {};
-    var segs = inputs.filter(function (i) {
-      var fn = nodeById(i.fromId);
-      return fn && ((fn.output && fn.output.kind === 'video' && fn.output.value) || fn.outputVideo);
-    }).map(function (i) {
-      var fn = nodeById(i.fromId);
-      return { title: i.fromTitle, url: (fn.output && fn.output.value) || fn.outputVideo };
-    });
+    var segList = composeSegments(node);
+    var segs = segList.filter(function (x) { return x.url; });
+    var missing = segList.filter(function (x) { return !x.url; });
+    var audioInputs = ep().edges.filter(function (e) {
+      return e.to === node.id && (e.role === '参考音频' || e.role === '音频');
+    }).map(function (e) { var fn = nodeById(e.from); return fn && fn.output && fn.output.value; })
+      .filter(Boolean);
+    var finished = false;
     var finish = function (status, note) {
+      if (finished) return; finished = true;
       delete runningNodes[node.id];
       node.badge = status === 'done' ? '成片待自检' : (status === 'queued' ? '已派任务单' : '失败·可重试');
       recordProvenance(node, inputs, status, 'compose', opts.retryVariable);
@@ -1638,8 +1940,16 @@
       renderNodes(); renderSidebar(); save(); toast(note);
       if (editingNodeId === node.id) openEditPanel(node.id);
     };
+    if (missing.length) {
+      finish('failed', '合成失败：第 ' + missing.map(function (x) {
+        return (segList.indexOf(x) + 1) + ' 段「' + x.title + '」';
+      }).join('、') + ' 还没有视频成品，先生成/通过再合成（不静默跳段）');
+      return;
+    }
     if (segs.length < 2 || typeof MediaRecorder === 'undefined') {
-      composeTaskSheet(node, inputs, segs.length < 2 ? '可合成段数不足 2 段' : '浏览器不支持 MediaRecorder');
+      composeTaskSheet(node, segList.map(function (x) {
+        return { role: '选段', fromTitle: x.title, hasOutput: !!x.url };
+      }), segs.length < 2 ? '可合成段数不足 2 段' : '浏览器不支持 MediaRecorder');
       finish('queued', '已生成合成任务单交 Muse 用 FFmpeg 合成（未假装浏览器已合成）');
       return;
     }
@@ -1653,59 +1963,117 @@
       finish('queued', '已生成合成任务单交 Muse 合成（浏览器无可用编码）');
       return;
     }
-    var rec = new MediaRecorder(canvas.captureStream(30), { mimeType: mime, videoBitsPerSecond: 5000000 });
-    var chunks = [];
+    /* WebAudio 混音：各段视频音轨 + 连入的参考音频 → MediaStreamDestination → MediaRecorder */
+    var audioCtx = null, audioDest = null, audioNote = '无音轨';
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        audioCtx = new AC();
+        audioDest = audioCtx.createMediaStreamDestination();
+        audioNote = '音轨已用 WebAudio 混入';
+        audioInputs.forEach(function (url) {
+          var a = document.createElement('audio');
+          a.crossOrigin = 'anonymous'; a.src = url; a.loop = false;
+          try {
+            var src = audioCtx.createMediaElementSource(a);
+            var gain = audioCtx.createGain(); gain.gain.value = 0.8;
+            src.connect(gain); gain.connect(audioDest);
+            a.play().catch(function () {});
+          } catch (e) {}
+        });
+      }
+    } catch (e) { audioCtx = null; audioDest = null; audioNote = '无音轨（WebAudio 不可用）'; }
+    var stream = canvas.captureStream(30);
+    if (audioDest) {
+      audioDest.stream.getAudioTracks().forEach(function (t) { stream.addTrack(t); });
+    }
+    var rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5000000 });
+    var chunks = [], recFailed = false;
     rec.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };
-    rec.onerror = function () { finish('failed', '合成录制失败，可重试或改走任务单'); };
+    rec.onerror = function () {
+      recFailed = true; /* onerror 后抑制 onstop 覆盖失败结果 */
+      finish('failed', '合成录制失败，可重试或改走任务单（FFmpeg 合成保留音轨）');
+    };
     rec.onstop = function () {
+      if (recFailed || finished) return;
       var blob = new Blob(chunks, { type: mime.split(';')[0] });
       var fmt = mime.indexOf('mp4') >= 0 ? 'MP4' : 'WebM';
-      var apply = function (url, persisted) {
-        node.output = { kind: 'video', value: url };
+      blobToDataUrl(URL.createObjectURL(blob)).then(function (dataUrl) {
+        node.output = { kind: 'video', value: dataUrl }; /* 本体入 IndexedDB，不留 blob 地址 */
         node.config = node.config || {};
-        node.config.composeNote = '浏览器合成 ' + segs.length + ' 段 · ' + fmt + ' · 无音轨' + (persisted ? ' · 已持久化' : ' · 临时地址请立即下载');
-        finish('done', '已真合成 ' + segs.length + ' 段成片（' + fmt + '，浏览器合成无音轨' +
-          (persisted ? '，刷新保留' : '，文件较大请立即下载、刷新会丢') + '）');
-      };
-      if (blob.size <= 2.5 * 1048576) {
-        var rd = new FileReader();
-        rd.onload = function () { apply(String(rd.result), true); };
-        rd.onerror = function () { apply(URL.createObjectURL(blob), false); };
-        rd.readAsDataURL(blob);
-      } else {
-        apply(URL.createObjectURL(blob), false);
-      }
+        node.config.composeNote = '浏览器合成 ' + segs.length + ' 段 · ' + fmt + ' · ' + audioNote +
+          (audioDest ? '' : '（要保留原音轨请走任务单 FFmpeg 合成）');
+        finish('done', '已真合成 ' + segs.length + ' 段成片（' + fmt + '，' + audioNote + '，刷新保留）');
+      }).catch(function () {
+        node.output = { kind: 'video', value: URL.createObjectURL(blob) };
+        finish('done', '已合成 ' + segs.length + ' 段（临时地址，请立即下载，刷新会丢）');
+      });
+      if (audioCtx) { try { audioCtx.close(); } catch (e) {} }
     };
     var idx = 0;
+    var failSeg = function (msg) {
+      recFailed = true;
+      composeTaskSheet(node, segList.map(function (x) {
+        return { role: '选段', fromTitle: x.title, hasOutput: !!x.url };
+      }), msg);
+      try { rec.stop(); } catch (e) {}
+      finish('failed', msg + '，已生成合成任务单交 Muse 用 FFmpeg 合成（未假装合成）');
+    };
     var playNext = function () {
+      if (finished || recFailed) return;
       if (idx >= segs.length) { try { rec.stop(); } catch (e) {} return; }
       node.badge = '合成中 ' + (idx + 1) + '/' + segs.length; renderNodes();
       var v = document.createElement('video');
-      v.crossOrigin = 'anonymous'; v.muted = true; v.playsInline = true; v.src = segs[idx].url;
+      v.crossOrigin = 'anonymous'; v.playsInline = true; v.src = segs[idx].url;
+      /* 有 WebAudio 时不静音（静音会让 MediaElementSource 无声），且不接扬声器防回声 */
+      v.muted = !audioCtx;
+      if (audioCtx) {
+        try {
+          var vsrc = audioCtx.createMediaElementSource(v);
+          vsrc.connect(audioDest);
+        } catch (e) { v.muted = true; }
+      }
       var advanced = false;
       var advance = function () { if (!advanced) { advanced = true; idx++; playNext(); } };
+      var segTimer = null;
       v.onloadedmetadata = function () {
         if (idx === 0 && v.videoWidth && v.videoHeight) {
           var sc = Math.min(1, 1280 / v.videoWidth, 720 / v.videoHeight);
           canvas.width = Math.max(320, Math.round(v.videoWidth * sc / 2) * 2);
           canvas.height = Math.max(180, Math.round(v.videoHeight * sc / 2) * 2);
         }
-        v.play().catch(function () { advance(); });
+        var limitMs = Math.min(180000, ((v.duration || 10) + 8) * 1000);
+        segTimer = setTimeout(function () {
+          if (!advanced) failSeg('第 ' + (idx + 1) + ' 段播放超时');
+        }, limitMs);
+        var playP = v.play();
+        if (playP && playP.catch) playP.catch(function (err) {
+          /* play 失败不静默：先试静音重试（音轨丢失标注），再失败报错走任务单 */
+          if (!v.muted) {
+            v.muted = true;
+            audioNote = '音轨丢失（浏览器拦截有声播放，已静音合成；要音轨走任务单 FFmpeg）';
+            v.play().catch(function () {
+              clearTimeout(segTimer);
+              failSeg('第 ' + (idx + 1) + ' 段播放失败：' + (err && err.message || err));
+            });
+          } else {
+            clearTimeout(segTimer);
+            failSeg('第 ' + (idx + 1) + ' 段播放失败：' + (err && err.message || err));
+          }
+        });
       };
       var draw = function () {
-        if (advanced) return;
+        if (advanced || finished) return;
         ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
         try { ctx.drawImage(v, 0, 0, canvas.width, canvas.height); } catch (e) {}
         if (!v.ended && !v.paused) requestAnimationFrame(draw);
       };
       v.onplay = draw;
-      v.onended = advance;
+      v.onended = function () { clearTimeout(segTimer); advance(); };
       v.onerror = function () {
-        composeTaskSheet(node, inputs, '第 ' + (idx + 1) + ' 段素材加载失败');
-        try { rec.stop(); } catch (e) {}
-        finish('queued', '第 ' + (idx + 1) + ' 段加载失败，已改生成合成任务单（未假装合成）');
+        clearTimeout(segTimer);
+        failSeg('第 ' + (idx + 1) + ' 段素材加载失败');
       };
-      setTimeout(advance, 65000); // 单段上限保护
     };
     rec.start(200);
     playNext();
@@ -1788,6 +2156,7 @@
       var v = validateNode(n);
       var conv = VS.convertPrompt({ gen: g, prompt: n.prompt, effective: v.effective,
         mode: v.mode, effectiveDuration: v.effectiveDuration, effectiveRatio: v.effectiveRatio,
+        styleContract: proj().styleContract || '',
         styleFrag: ['style', 'color', 'comp'].map(function (k) { return g[k] && g[k].frag; }).filter(Boolean).join('；') });
       var al2 = autoLinkText(n);
       return conv.text + (al2 ? '\n' + al2 : '');
@@ -1825,9 +2194,9 @@
       return;
     }
     panel.style.bottom = 'auto';
-    if (ww <= 760) { // 移动端底部抽屉：最高约62%屏高，上方留白可点空白关闭
+    if (ww <= 768) { // 移动端底部抽屉：最高约62%屏高，上方留白可点空白关闭
       panel.style.left = '8px'; panel.style.right = '8px'; panel.style.top = 'auto';
-      panel.style.bottom = '76px'; panel.style.width = 'auto';
+      panel.style.bottom = 'calc(var(--dock-h) + 16px + env(safe-area-inset-bottom))'; /* 不与工具坞重叠，含安全区 */ panel.style.width = 'auto';
       panel.style.maxHeight = Math.round(wh * 0.62) + 'px';
       return;
     }
@@ -1876,7 +2245,7 @@
     var slotCard = function (label, item) {
       return '<div class="vs-slot' + (item ? '' : ' empty') + '"><div class="vs-slot-thumb">' + slotThumb(item) + '</div>' +
         '<div class="vs-slot-txt"><strong>' + label + '</strong><span>' + esc(item ? item.fromTitle : '未连（拖图片节点连入）') + '</span></div>' +
-        (item ? '<button type="button" class="vs-mini" data-vs-remove="' + esc(item.edgeId) + '" title="移除连线">×</button>' : '') + '</div>';
+        (item ? '<button type="button" class="vs-mini" data-vs-remove="' + esc(item.edgeId) + '" title="移除连线" aria-label="移除连线">' + icon('x') + '</button>' : '') + '</div>';
     };
     var refStrip = function (label, items, uses, max) {
       if (!items.length) return '<div class="vs-refrow"><span class="vs-reflabel">' + label + ' 0' +
@@ -1892,9 +2261,9 @@
               uses.map(function (u) { return '<option' + (item.refUse === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') +
               (item.refUse && uses.indexOf(item.refUse) < 0 ? '<option selected>' + esc(item.refUse) + '</option>' : '') +
             '</select>' +
-            '<span class="vs-ref-ops"><button type="button" class="vs-mini" data-vs-move="-1" data-edge="' + esc(item.edgeId) + '" title="前移">←</button>' +
-            '<button type="button" class="vs-mini" data-vs-move="1" data-edge="' + esc(item.edgeId) + '" title="后移">→</button>' +
-            '<button type="button" class="vs-mini" data-vs-remove="' + esc(item.edgeId) + '" title="移除">×</button></span></div>';
+            '<span class="vs-ref-ops"><button type="button" class="vs-mini" data-vs-move="-1" data-edge="' + esc(item.edgeId) + '" title="前移" aria-label="前移">' + icon('chevronLeft') + '</button>' +
+            '<button type="button" class="vs-mini" data-vs-move="1" data-edge="' + esc(item.edgeId) + '" title="后移" aria-label="后移">' + icon('chevronRight') + '</button>' +
+            '<button type="button" class="vs-mini" data-vs-remove="' + esc(item.edgeId) + '" title="移除" aria-label="移除">' + icon('x') + '</button></span></div>';
         }).join('') + '</div></div>';
     };
     var issues = '';
@@ -1911,6 +2280,7 @@
     var dep = upstreamDependency(n);
     var conv = VS.convertPrompt({ gen: g, prompt: n.prompt, effective: v.effective, mode: v.mode,
       effectiveDuration: v.effectiveDuration, effectiveRatio: v.effectiveRatio,
+      styleContract: proj().styleContract || '',
       styleFrag: ['style', 'color', 'comp'].map(function (k) { return g[k] && g[k].frag; }).filter(Boolean).join('；') });
     var src = g.promptSrc;
     var srcField = function (key, label) {
@@ -1932,6 +2302,18 @@
         refStrip('参考音频', v.slots.refAudios, VS.REF_USES.audio, cap.maxRefAudios) +
       '</details>' +
       conflictBtns + issues +
+      '<div class="vs-pace"><span class="vs-pace-label">动作节奏</span>' +
+        VS.PACE_ORDER.map(function (pid) {
+          var pp = VS.PACE_PRESETS[pid];
+          var active = (g.pace || 'normal') === pid;
+          return '<button type="button" class="vs-mode' + (active ? ' active' : '') +
+            '" data-vs-pace="' + pid + '" title="' + esc(pp.speed) + '">' + pp.name + '</button>';
+        }).join('') +
+        (g.pace === 'impact'
+          ? '<label class="vs-impact-toggle"><input type="checkbox" id="vsImpactSlowmo"' +
+            (g.impactSlowmo ? ' checked' : '') + '> 命中慢镜开关（默认关，只作用命中瞬间）</label>'
+          : '') +
+      '</div>' +
       '<div class="vs-actions">' +
         '<button type="button" class="vs-btn primary" id="vsExport">导出任务包</button>' +
         '<button type="button" class="vs-btn" id="vsImport">导入回包</button>' +
@@ -1940,6 +2322,25 @@
         (dep ? '<button type="button" class="vs-btn" id="vsRefreshTail">换新尾帧</button>' : '') +
         (v.split ? '<button type="button" class="vs-btn" id="vsSplit">拆段 ' + v.split.segments.join('+') + 's</button>' : '') +
       '</div>' +
+      '<details class="vs-details"><summary>验收清单（通过前逐项勾）' +
+        (n.config && n.config.forcedPass ? ' · 已强制通过' : '') + '</summary>' +
+        (function () {
+          var t = activeTake(n);
+          var mcHtml = t && t.machineCheck
+            ? '<div class="vs-convnotes">' + t.machineCheck.checks.map(function (c) {
+                return '<div>' + (c.ok === true ? '✓' : c.ok === false ? '✕' : '·') + ' ' +
+                  esc(c.name) + '：' + esc(c.note) + '</div>';
+              }).join('') + '</div>'
+            : '<div class="vs-convnotes">机器预检：暂无 take（生成/导入回包后自动预检魔数/时长）</div>';
+          var checks = g.acceptChecks || {};
+          return mcHtml + VS.ACCEPT_CHECKLIST.map(function (c) {
+            return '<label class="vs-check"><input type="checkbox" data-accept="' + c.id + '"' +
+              (checks[c.id] ? ' checked' : '') + '> ' + esc(c.label) +
+              '<span class="vs-check-hint">' + esc(c.hint) + '</span></label>';
+          }).join('') +
+          '<div class="vs-convnotes">打回必须分类且只改 1 个变量（随机只换种子/动作改提示词/衔接重做首尾帧/果冻慢动作切武打档压时长）。</div>';
+        })() +
+      '</details>' +
       '<details class="vs-details"><summary>六段结构化提示词（统一源）' + (src.subjectLocked ? ' · 人物已锁定' : '') + '</summary>' +
         '<div class="vs-srcgrid">' + srcField('scene', '场景') + srcField('subject', '人物/主体') +
         srcField('setting', '地点光线') + srcField('beats', '节拍时间轴') +
@@ -2014,6 +2415,29 @@
         refresh();
       };
     });
+    panel.querySelectorAll('[data-vs-pace]').forEach(function (b) {
+      b.onclick = function () {
+        g.pace = b.getAttribute('data-vs-pace');
+        if (g.pace !== 'impact') g.impactSlowmo = false;
+        var pp = VS.PACE_PRESETS[g.pace];
+        if ((g.pace === 'combat' || g.pace === 'impact') && g.durationSec > pp.durMax) {
+          g.durationSec = 2; g.duration = '2s';
+          toast('已切「' + pp.name + '」，时长压到 2s（武打档1.5–2.5s防慢动作站桩）');
+        } else toast('动作节奏：' + pp.name);
+        refresh();
+      };
+    });
+    if ($('vsImpactSlowmo')) $('vsImpactSlowmo').onchange = function () {
+      g.impactSlowmo = this.checked; save(); renderGenPanel();
+      toast(this.checked ? '命中慢镜已开（只作用命中瞬间）' : '命中慢镜已关（全程正常速度）');
+    };
+    panel.querySelectorAll('[data-accept]').forEach(function (cb) {
+      cb.onchange = function () {
+        g.acceptChecks = g.acceptChecks || {};
+        g.acceptChecks[cb.getAttribute('data-accept')] = cb.checked;
+        save();
+      };
+    });
     if ($('vsExport')) $('vsExport').onclick = function () { exportTaskPackage([n], 'single'); };
     if ($('vsImport')) $('vsImport').onclick = function () { $('resultsFileInput').click(); };
     if ($('vsPass')) $('vsPass').onclick = function () { passNode(n); };
@@ -2063,7 +2487,7 @@
       '<div class="gen-head" id="genHead"><span class="gen-grab" aria-hidden="true"></span><strong>' + esc(n.title) + '</strong>' +
         '<span class="gen-head-sub">' + (n.type === 'video' ? '视频生成器' : '图片生成器') + '</span>' +
         '<button type="button" class="icon-btn gen-expand-btn" id="genExpand" title="' + (genExpanded ? '缩小返回' : '展开大编辑') + '">' + icon('fit') + '</button>' +
-        '<button type="button" class="gen-close-btn" id="genClose" title="关闭面板" aria-label="关闭面板">×</button></div>' +
+        '<button type="button" class="gen-close-btn" id="genClose" title="关闭面板" aria-label="关闭面板">' + icon('x') + '</button></div>' +
       '<div class="gen-body">' +
       '<div class="gen-prompt-wrap"><textarea id="genPrompt" class="gen-prompt" rows="' + (genExpanded ? 6 : 2) + '" ' +
         'placeholder="描述镜头运动与主体动作… 输入 @ 引用画布素材/节点">' + esc(n.prompt || '') + '</textarea>' +
@@ -2104,7 +2528,9 @@
     $('genAtBtn').onclick = function () {
       var t = $('genPrompt'); if (!t) return;
       t.focus(); t.value += (t.value && !/\s$/.test(t.value) ? ' ' : '') + '@';
-      n.prompt = t.value; save(); maybeShowAtMenu(t);
+      n.prompt = t.value;
+      if (n.type === 'video' && VS) genCfg(n).promptSrc.scene = t.value;
+      save(); maybeShowAtMenu(t);
     };
     var headEl = $('genHead'), touchY = null;
     if (headEl) {
@@ -2185,6 +2611,11 @@
             }).join('') +
             '<input type="number" min="1" max="120" step="0.5" value="' + g.durationSec + '" id="genDurInput" class="gen-num" title="自定义时长秒">' +
           '</div></div>' +
+          '<div class="gen-param-group"><span>动作节奏</span><div class="gen-param-opts">' +
+            VS.PACE_ORDER.map(function (pid) {
+              return '<button type="button" class="gen-param-opt' + ((g.pace || 'normal') === pid ? ' active' : '') +
+                '" data-gen-param="pace" data-val="' + pid + '">' + VS.PACE_PRESETS[pid].name + '</button>';
+            }).join('') + '</div></div>' +
           group('候选数', 'candidates', [1, 2, 3]) +
           group('衔接', 'linkMode', ['anchor', 'tail']) +
           (g.model.indexOf('seedance') === 0 ? group('引用线', 'seedanceLine', ['jimeng', 'api']) : '') +
@@ -2237,6 +2668,27 @@
     if (item.kind === 'node') {
       var exists = ep().edges.some(function (e) { return e.from === item.id && e.to === n.id; });
       if (!exists) connect(item.id, 'out', n.id, 'in');
+    } else if (item.kind === 'asset') {
+      /* @引用素材库素材：建上传节点并真连线（导出带本体），预览尾帧不绕验收门 */
+      var asset = (proj().assets || []).filter(function (a) { return a.id === item.id; })[0];
+      if (asset && asset.preview) {
+        toast('这是预览素材（上游未验收），不可引用生成；上游通过后抽正式尾帧再引用');
+        g.refs = g.refs.filter(function (r) { return r.id !== item.id; });
+        return;
+      }
+      if (asset) {
+        var up = addNode('upload', { x: n.x - 340, y: n.y,
+          title: '引用 · ' + asset.name,
+          prompt: '引用自项目共享素材库，已连线到「' + n.title + '」。',
+          extra: { badge: asset.isTail ? '跨集首帧' : '共享素材', evalStatus: 'passed',
+            output: { kind: asset.kind, value: asset.value },
+            outputImage: asset.kind === 'image' ? asset.value : null,
+            config: { ph: asset.ph || 'ph-img', isTail: !!asset.isTail, assetId: asset.id,
+              fromNodeId: asset.fromNodeId || null, fromTakeId: asset.fromTakeId || null,
+              pill: asset.isTail ? '★ 跨集尾帧' : '共享素材' } } });
+        connect(up.id, 'out', n.id, 'in');
+        selectedNodeId = n.id;
+      }
     }
     if (ta) {
       var pos = ta.selectionStart || ta.value.length;
@@ -2244,11 +2696,13 @@
       before = before.replace(/@[^@\s]*$/, '');
       ta.value = before + '@' + item.title + ' ' + after;
       n.prompt = ta.value;
+      if (n.type === 'video' && VS) genCfg(n).promptSrc.scene = ta.value;
       ta.focus();
       var np = (before + '@' + item.title + ' ').length;
       try { ta.setSelectionRange(np, np); } catch (e) {}
     } else {
       n.prompt = ((n.prompt || '') + ' @' + item.title).trim();
+      if (n.type === 'video' && VS) genCfg(n).promptSrc.scene = n.prompt;
     }
     renderNodes(); save();
     toast('已引用 @' + item.title + (item.kind === 'node' ? ' 并连线' : ''));
@@ -2341,6 +2795,7 @@
         mask.hidden = true; mask.innerHTML = '';
         if (isPrompt) {
           n.prompt = ((n.prompt || '') + (n.prompt ? ' ' : '') + picked.frag).trim();
+          if (n.type === 'video' && VS) genCfg(n).promptSrc.scene = n.prompt;
           toast('已插入预设提示词：' + picked.name);
         } else {
           genCfg(n)[kind] = { id: picked.id, name: picked.name, frag: picked.frag, c1: picked.c1, c2: picked.c2 };
@@ -2594,25 +3049,66 @@
     var baseX = exist.length ? Math.min.apply(null, exist.map(function (n) { return n.x; })) : 80;
     var baseY = exist.length ? Math.max.apply(null, exist.map(function (n) { return n.y + n.h; })) + 100 : 120;
     var srcNode = breakdown.sourceNodeId ? nodeById(breakdown.sourceNodeId) : null;
-    var prevVid = null;
+    var charN = makeNode('image', baseX, baseY, '人物资产 · 主角三视图占位',
+      '角色卡逐字复用：主角长相/发型/服装/配色在此锁定，身份参考回此基准图不逐代传。',
+      { badge: '人物资产占位', config: { ph: 'ph-img', pill: '角色卡 · 三视图' } });
+    ep().nodes.push(charN);
+    var prevVid = null, vidNodes = [];
     breakdown.shots.forEach(function (sh, idx) {
-      var x = baseX + idx * 420;
-      var dur = (sh.end - sh.start).toFixed(1) + 's';
-      var imgN = makeNode('image', x, baseY, '拆解镜' + (idx + 1) + ' · 首帧',
+      var x = baseX + (idx + 1) * 420;
+      var durSec = Math.round((sh.end - sh.start) * 10) / 10;
+      var dur = durSec.toFixed(1) + 's';
+      var paceId = VS ? VS.suggestPace(sh.prompt, proj().track) : 'normal';
+      var beats = '起势：承接' + (idx ? '上镜尾帧位置/朝向' : '首帧站位') +
+        '；加速：按原镜动作陡加速；命中：真接触+受击反冲+命中声对齐；收势停住留作下一镜首帧';
+      var imgN = makeNode('image', x, baseY, '拆解镜' + (idx + 1) + (idx === 0 ? ' · 首帧' : ' · 尾帧目标'),
         sh.prompt, { badge: '拆解首帧', evalStatus: 'passed',
           output: { kind: 'image', value: sh.thumb }, outputImage: sh.thumb,
           config: { ph: 'ph-img', pill: fmtTime(sh.start) + ' 首帧' } });
       var vidN = makeNode('video', x, baseY + 300, '拆解镜' + (idx + 1) + ' · 视频',
-        sh.prompt + '（原镜时长 ' + dur + '）', { badge: dur, config: { ph: 'ph-vid', pill: '拆解复刻 · ' + dur } });
+        sh.prompt + '（原镜时长 ' + dur + '）' + beats,
+        { badge: dur, config: { ph: 'ph-vid', pill: '拆解复刻 · ' + dur } });
+      if (VS) {
+        vidN.config.gen = VS.migrateGen({ pace: paceId, durationSec: durSec, duration: dur,
+          linkMode: prevVid ? 'tail' : 'anchor',
+          dependsOnNodeId: prevVid ? prevVid.id : null }, vidN, proj().ratio);
+        vidN.config.gen.promptSrc.scene = sh.prompt;
+        vidN.config.gen.promptSrc.beats = beats;
+      }
       ep().nodes.push(imgN, vidN);
-      ep().edges.push(makeEdge(imgN.id, 'out', vidN.id, 'in', '首帧', 'edge-image'));
-      if (prevVid) ep().edges.push(makeEdge(prevVid.id, 'out', imgN.id, 'in', '参考图', 'edge-cross'));
-      else if (srcNode) ep().edges.push(makeEdge(srcNode.id, 'out', imgN.id, 'in', '参考视频', 'edge-cross'));
+      ep().edges.push(makeEdge(charN.id, 'out', imgN.id, 'in', '参考图', 'edge-cross'));
+      if (!prevVid) {
+        var fe = makeEdge(imgN.id, 'out', vidN.id, 'in', '首帧', 'edge-image'); fe.order = 0;
+        ep().edges.push(fe);
+        if (srcNode) ep().edges.push(makeEdge(srcNode.id, 'out', imgN.id, 'in', '参考视频', 'edge-cross'));
+      } else {
+        var tailN = makeNode('image', x - 190, baseY + 300, '尾帧 · 拆解镜' + idx,
+          '上镜通过后抽正式尾帧作本镜首帧（当前预览占位，下游锁定）。',
+          { badge: '等上游验收', config: { ph: 'ph-tail', pill: '★ 尾帧→首帧', isTail: true,
+            fromNodeId: prevVid.id, previewTail: true } });
+        tailN.w = 160; tailN.h = 120;
+        ep().nodes.push(tailN);
+        ep().edges.push(makeEdge(prevVid.id, 'out', tailN.id, 'in', '提取尾帧', 'edge-cross'));
+        var fe2 = makeEdge(tailN.id, 'out', vidN.id, 'in', '首帧', 'edge-image'); fe2.order = 0;
+        ep().edges.push(fe2);
+        var le = makeEdge(imgN.id, 'out', vidN.id, 'in', '尾帧', 'edge-image'); le.order = 0;
+        ep().edges.push(le);
+        if (vidN.config.gen) vidN.config.gen.dependsViaTailId = tailN.id;
+      }
+      vidNodes.push(vidN);
       prevVid = vidN;
       selectedNodeId = vidN.id;
     });
+    var composeN = makeNode('compose', baseX + (breakdown.shots.length + 1) * 420, baseY + 300,
+      '合成 · 拆解复刻全片', '按镜序选段合成（段序可调，音轨 WebAudio 混入）。',
+      { badge: '选段合成', config: { ph: 'ph-compose', pill: '选段合成' } });
+    ep().nodes.push(composeN);
+    vidNodes.forEach(function (v, i) {
+      var ce = makeEdge(v.id, 'out', composeN.id, 'in', '选段', 'edge-cross'); ce.order = i;
+      ep().edges.push(ce);
+    });
     renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); fitAll(); save();
-    toast('已铺 ' + breakdown.shots.length + ' 镜拆解链（首帧图→视频，提示词占位需 Muse 精修）');
+    toast('已铺 ' + breakdown.shots.length + ' 镜拆解链（人物占位+尾帧接力锁定+合成节点，提示词占位需 Muse 精修）');
   }
   function exportVideoMd() {
     if (!breakdown || !breakdown.shots.length) return;
@@ -2743,7 +3239,7 @@
       ] },
       { group: '其他', items: [
         item('save-asset', '保存到资产库', !!n, '需先选中节点', function () {
-          proj().assets.unshift({ id: uid('a'), kind: hasVid ? 'video' : 'image', isTail: false, name: n.title, from: ep().name, epName: ep().name, ph: hasVid ? 'ph-vid' : 'ph-img', value: (n.output && n.output.value) || n.outputVideo || n.outputImage || null, createdAt: Date.now() });
+          proj().assets.unshift({ id: uid('a'), kind: hasVid ? 'video' : 'image', isTail: !!(n.config && n.config.isTail), name: n.title, from: ep().name, epName: ep().name, ph: hasVid ? 'ph-vid' : 'ph-img', value: (n.output && n.output.value) || n.outputVideo || n.outputImage || null, createdAt: Date.now(), fromNodeId: n.id, preview: !!(n.config && n.config.previewTail) || n.evalStatus !== 'passed' });
           renderWorkspace(); save(); toast('已保存到项目共享素材库');
         }),
         item('download', '下载成品', !!(hasImg || hasVid), '当前节点没有成品可下载', function () { downloadNodeOutput(n); }),
@@ -2839,7 +3335,7 @@
         '</div>';
       bindClose();
       $('vaSave').onclick = function () {
-        proj().assets.unshift({ id: uid('a'), kind: 'video', isTail: false, name: n.title, from: ep().name, epName: ep().name, ph: 'ph-vid', value: (n.output && n.output.value) || n.outputVideo || null, createdAt: Date.now() });
+        proj().assets.unshift({ id: uid('a'), kind: 'video', isTail: false, name: n.title, from: ep().name, epName: ep().name, ph: 'ph-vid', value: (n.output && n.output.value) || n.outputVideo || null, createdAt: Date.now(), fromNodeId: n.id, preview: n.evalStatus !== 'passed' });
         renderWorkspace(); save(); toast('已保存到项目共享素材库');
       };
       $('vaFirst').onclick = function () { extractEdgeFrame(n, 'first'); };
@@ -2882,9 +3378,10 @@
     if ($('selDown')) $('selDown').onclick = function () { downloadNodeOutput(n); };
     $('selSave').onclick = function () {
       var kind = n.type === 'image' || n.type === 'upload' ? 'image' : (n.type === 'audio' ? 'audio' : 'video');
-      proj().assets.unshift({ id: uid('a'), kind: kind, isTail: false, name: n.title, from: ep().name, epName: ep().name,
+      proj().assets.unshift({ id: uid('a'), kind: kind, isTail: !!(n.config && n.config.isTail), name: n.title, from: ep().name, epName: ep().name,
         ph: kind === 'image' ? 'ph-img' : 'ph-vid',
-        value: (n.output && n.output.value) || n.outputImage || n.outputVideo || null, createdAt: Date.now() });
+        value: (n.output && n.output.value) || n.outputImage || n.outputVideo || null, createdAt: Date.now(),
+        fromNodeId: n.id, preview: !!(n.config && n.config.previewTail) || n.evalStatus !== 'passed' });
       renderWorkspace(); save(); toast('已保存到项目共享素材库');
     };
     $('selAll').onclick = function () { openFeatureMenu(); };
@@ -2925,6 +3422,23 @@
           }).join('') : '<div class="ref-line">无上游输入</div>') +
           (last.retryVariable ? '<div class="ref-line">重试变量：' + esc(last.retryVariable) + '</div>' : '') + '</div>';
       })() +
+      (n.type === 'compose'
+        ? '<div class="eval-box"><strong style="font-size:12px">合成段序（只认选段边，可上移/下移）</strong>' +
+          (composeSegments(n).length ? composeSegments(n).map(function (seg, i) {
+            return '<div class="input-role-row"><span class="from-title">' + (i + 1) + '. ' +
+              esc(seg.title) + (seg.url ? '' : '（无成品）') + '</span>' +
+              '<button type="button" class="vs-mini" data-seg-move="-1" data-edge="' + esc(seg.edge.id) + '" aria-label="上移">' + icon('chevronLeft') + '</button>' +
+              '<button type="button" class="vs-mini" data-seg-move="1" data-edge="' + esc(seg.edge.id) + '" aria-label="下移">' + icon('chevronRight') + '</button></div>';
+          }).join('') : '<div class="ref-line">暂无选段边：把视频节点连到合成节点（角色自动为选段）</div>') +
+          '<div class="ref-line">音轨：浏览器合成用 WebAudio 混入各段音轨' +
+          (n.config && n.config.composeNote ? '；上次：' + esc(n.config.composeNote) : '') +
+          '。混不进去会明确标注并生成 FFmpeg 任务单。</div></div>'
+        : '') +
+      (n.dispatchNote
+        ? '<div class="eval-box"><strong style="font-size:12px">派活说明（不覆盖产物）</strong>' +
+          '<div class="ref-line" style="white-space:pre-wrap">' + esc(n.dispatchNote) + '</div></div>'
+        : '') +
+      '<div class="muted-sm" style="margin-top:8px">验收清单：首帧接尾帧 / 接触帧真碰到+受击反冲+命中最快 / 尾帧收势 / 轴线方向 / 身份人数肢体道具 / 参数核对（视频面板可逐项勾）</div>' +
       '<div class="eval-box"><strong style="font-size:12px">AI 五步自检（身份 / 人数 / 肢体 / 道具 / 连续性）</strong>' +
         '<div class="eval-box-row">' +
           '<button class="eval-btn ok' + (n.evalStatus === 'passed' ? ' active' : '') + '" id="evPass">✓ 通过验收</button>' +
@@ -2959,7 +3473,24 @@
     $('edClose').onclick = $('edClose2').onclick = closeEditPanel;
     $('edTitle').oninput = function () { n.title = this.value; var te = nodesLayer.querySelector('[data-node-id="' + n.id + '"] .node-title-text'); if (te) te.textContent = this.value; save(); };
     $('edExec').onchange = function () { n.executor = this.value; renderNodes(); save(); };
-    $('edPrompt').oninput = function () { n.prompt = this.value; save(); }; $('edPrompt').onchange = function () { renderNodes(); };
+    $('edPrompt').oninput = function () {
+      n.prompt = this.value;
+      if (n.type === 'video' && VS) genCfg(n).promptSrc.scene = this.value; /* 编辑面板与生成面板同源 */
+      save();
+    };
+    $('edPrompt').onchange = function () { renderNodes(); if (genNodeId === n.id) renderGenPanel(); };
+    panel.querySelectorAll('[data-seg-move]').forEach(function (b) {
+      b.onclick = function () {
+        var segs = composeSegments(n);
+        var idx = segs.map(function (x) { return x.edge.id; }).indexOf(b.getAttribute('data-edge'));
+        var j = idx + parseInt(b.getAttribute('data-seg-move'), 10);
+        if (idx < 0 || j < 0 || j >= segs.length) return;
+        segs.forEach(function (x, i) { x.edge.order = i; });
+        segs[idx].edge.order = j; segs[j].edge.order = idx;
+        renderEdges(); save(); openEditPanel(n.id);
+        toast('段序已调整：' + composeSegments(n).map(function (x) { return x.title; }).join(' → '));
+      };
+    });
     panel.querySelectorAll('[data-edge-role]').forEach(function (sel) {
       sel.onchange = function () {
         var edge = ep().edges.filter(function (x) { return x.id === sel.getAttribute('data-edge-role'); })[0];
@@ -3043,10 +3574,21 @@
           candidates: g3.candidates, degradations: v3.degradations.map(function (d) { return d.text; }),
           warnings: v3.warnings };
       })() : null };
-    var p = (window.Executors && window.Executors.run) ? window.Executors.run(task) : Promise.resolve({ status: 'queued', note: '已生成任务说明', outputs: { text: n.prompt } });
+    var p = (window.Executors && window.Executors.run) ? window.Executors.run(task) : Promise.resolve({ status: 'queued', note: '已生成任务说明', outputs: { dispatchNote: n.prompt, dispatch: true } });
     p.then(function (res) {
-      delete runningNodes[nodeId];
+      /* blob 产物转本体 dataURL 再入节点（IndexedDB 持久化，不留 blob 地址） */
+      var conv = [];
       if (res.outputs) {
+        ['videoUrl', 'audioUrl'].forEach(function (k) {
+          if (res.outputs[k]) conv.push(persistBlobValue(res.outputs[k]).then(function (v) { res.outputs[k] = v; }));
+        });
+      }
+      return Promise.all(conv).then(function () { return res; });
+    }).then(function (res) {
+      delete runningNodes[nodeId];
+      if (res.outputs && res.outputs.dispatchNote) {
+        n.dispatchNote = res.outputs.dispatchNote; /* 派活文本另存，绝不覆盖媒体 output */
+      } else if (res.outputs) {
         if (res.outputs.videoUrl) { n.output = { kind: 'video', value: res.outputs.videoUrl }; n.outputImage = res.outputs.imageDataUrl || n.outputImage; }
         else if (res.outputs.imageDataUrl) { n.output = { kind: 'image', value: res.outputs.imageDataUrl }; n.outputImage = res.outputs.imageDataUrl; }
         else if (res.outputs.audioUrl) { n.output = { kind: 'audio', value: res.outputs.audioUrl }; }
@@ -3056,13 +3598,21 @@
       if (n.type === 'video' && VS) {
         var g4 = genCfg(n);
         if (res.status === 'done') {
+          var mc2 = VS.machineCheckTake(
+            { output: res.outputs && res.outputs.videoUrl,
+              tailFrame: res.outputs && res.outputs.imageDataUrl, expectedDuration: g4.durationSec },
+            VS.caps(g4.model));
           addTake(n, { model: g4.model, mode: validateNode(n).mode, promptSnapshot: task.prompt,
             seed: g4.seed, params: { durationSec: g4.durationSec, ratio: g4.ratio, resTier: g4.resTier },
             inputRefs: inputs.map(function (i) { return { role: i.role, label: i.fromTitle, fromId: i.fromId }; }),
             outputVideo: res.outputs && res.outputs.videoUrl, tailFrameDataUrl: res.outputs && res.outputs.imageDataUrl,
-            status: 'review', machineCheck: null });
-          n.evalStatus = 'review';
-        } else if (res.status === 'queued') n.evalStatus = 'queued';
+            status: mc2.ok ? 'review' : 'rejected', rejectCat: mc2.ok ? null : 'machine',
+            machineCheck: mc2 });
+          n.evalStatus = mc2.ok ? 'review' : 'rejected';
+          if (!mc2.ok) n.badge = '机器预检不过';
+        } else if (res.status === 'queued') {
+          if (n.evalStatus !== 'passed') n.evalStatus = 'queued'; /* 已通过版不因派活降级 */
+        }
         else n.evalStatus = 'rejected';
       }
       recordProvenance(n, inputs, res.status, n.executor, opts.retryVariable);
@@ -3111,7 +3661,15 @@
         }
         if (payload.videoUrl) {
           node.outputVideo = payload.videoUrl;
-          proj().assets.unshift({ id: uid('a'), kind: 'video', isTail: false, name: node.title + ' · 运镜视频', from: '3D 导演台', epName: ep().name, ph: 'ph-vid', value: payload.videoUrl, createdAt: Date.now() });
+          proj().assets.unshift({ id: uid('a'), kind: 'video', isTail: false, name: node.title + ' · 运镜视频', from: '3D 导演台', epName: ep().name, ph: 'ph-vid', value: payload.videoUrl, createdAt: Date.now(), fromNodeId: node.id, preview: false });
+          persistBlobValue(payload.videoUrl).then(function (dataUrl) {
+            if (dataUrl !== payload.videoUrl) {
+              node.outputVideo = dataUrl;
+              var a0 = proj().assets[0];
+              if (a0 && a0.value === payload.videoUrl) a0.value = dataUrl;
+              renderWorkspace(); save();
+            }
+          });
         }
         renderWorkspace(); save();
         toast('导演台产物已回填节点并存入项目共享素材库');
@@ -3143,14 +3701,17 @@
     }
     list.forEach(function (a) {
       var card = document.createElement('div'); card.className = 'asset-card';
-      var thumb = a.value && a.kind === 'image' ? '<img src="' + esc(a.value) + '" alt="">'
-        : (a.value && a.kind === 'video' ? '<video src="' + esc(a.value) + '" muted></video>'
+      var thumb = safeMediaSrc(a.value) && a.kind === 'image' ? '<img src="' + esc(a.value) + '" alt="">'
+        : (safeMediaSrc(a.value) && a.kind === 'video' ? '<video src="' + esc(a.value) + '" muted></video>'
         : '<div class="node-media-ph ' + (a.ph || 'ph-img') + '">' + icon(a.kind === 'video' ? 'video' : 'image') + '</div>');
       card.innerHTML =
-        '<div class="asset-card-thumb">' + thumb + '<span class="asset-badge' + (a.isTail ? ' tail' : '') + '">' + (a.isTail ? '★ 跨集尾帧' : (a.kind === 'video' ? '视频' : '图片')) + '</span></div>' +
-        '<div class="asset-card-body"><strong>' + esc(a.name) + '</strong><span>' + esc(a.from || '') + ' · ' + esc(a.epName || '共用') + '</span>' +
+        '<div class="asset-card-thumb">' + thumb + '<span class="asset-badge' + (a.preview ? ' preview' : a.isTail ? ' tail' : '') + '">' +
+          (a.preview ? '预览·未验收' : a.isTail ? '★ 跨集尾帧' : (a.kind === 'video' ? '视频' : a.kind === 'audio' ? '音频' : '图片')) + '</span></div>' +
+        '<div class="asset-card-body"><strong>' + esc(a.name) + '</strong><span>' + esc(a.from || '') + ' · ' + esc(a.epName || '共用') +
+          (a.preview ? ' · 预览素材不可作正式首帧' : '') + '</span>' +
           '<div class="asset-card-foot">' +
-            '<button class="mini-btn primary" data-use="' + esc(a.id) + '">引用为当前集首帧</button>' +
+            '<button class="mini-btn primary" data-use="' + esc(a.id) + '">' +
+              (a.preview ? '引用为预览（不可作首帧）' : '引用为当前集首帧') + '</button>' +
             '<button class="mini-btn" data-down="' + esc(a.id) + '">下载</button>' +
             '<button class="mini-btn danger" data-del="' + esc(a.id) + '">删</button>' +
           '</div>' +
@@ -3162,12 +3723,35 @@
         var asset = p.assets.filter(function (x) { return x.id === b.getAttribute('data-use'); })[0];
         if (!asset) return;
         showView('canvas');
-        addNode('upload', {
+        var upNode = addNode('upload', {
           title: '引用 · ' + asset.name,
-          prompt: '引用自项目共享素材库（' + (asset.epName || '共用') + '），连到视频节点「首帧」使用。',
-          extra: { badge: asset.isTail ? '跨集首帧' : '共享素材', evalStatus: 'passed', output: { kind: asset.kind, value: asset.value }, outputImage: asset.kind === 'image' ? asset.value : null, config: { ph: asset.ph || 'ph-tail', isTail: !!asset.isTail, pill: asset.isTail ? '★ 跨集尾帧' : '共享素材' } }
+          prompt: '引用自项目共享素材库（' + (asset.epName || '共用') + '）' +
+            (asset.preview ? '。预览素材：上游未验收，不可连作正式首帧。' : '，已真连线到视频节点。'),
+          extra: { badge: asset.preview ? '预览·未验收' : asset.isTail ? '跨集首帧' : '共享素材',
+            evalStatus: asset.preview ? 'draft' : 'passed',
+            output: { kind: asset.kind, value: asset.value },
+            outputImage: asset.kind === 'image' ? asset.value : null,
+            config: { ph: asset.ph || 'ph-tail', isTail: !!asset.isTail, assetId: asset.id,
+              fromNodeId: asset.fromNodeId || null, fromTakeId: asset.fromTakeId || null,
+              previewTail: !!asset.preview,
+              pill: asset.preview ? '预览尾帧' : asset.isTail ? '★ 跨集尾帧' : '共享素材' } }
         });
-        toast('已将素材引用进「' + ep().name + '」画布');
+        if (asset.preview) {
+          toast('已引用预览素材（带标注、未验收，不可连作正式首帧；上游通过后抽正式尾帧）');
+          return;
+        }
+        /* 真连线：优先连到当前选中视频节点，否则本集第一个缺首帧的视频节点 */
+        var target = (selectedNodeId && nodeById(selectedNodeId) && nodeById(selectedNodeId).type === 'video')
+          ? nodeById(selectedNodeId)
+          : ep().nodes.filter(function (x) {
+              return x.type === 'video' && VS && !slotsForNode(x).first;
+            })[0] || ep().nodes.filter(function (x) { return x.type === 'video'; })[0];
+        if (target && connect(upNode.id, 'out', target.id, 'in')) {
+          selectedNodeId = target.id; renderNodes(); renderSelectionBar();
+          toast('已引用素材并真连线到「' + target.title + '」');
+        } else {
+          toast('已将素材引用进「' + ep().name + '」画布（本集暂无视频节点可连，建视频节点后拖线连入）');
+        }
       };
     });
     grid.querySelectorAll('[data-down]').forEach(function (b) {
@@ -3196,32 +3780,18 @@
   }
 
   function splitIdeaShots(idea, count, pace) {
-    var clean = (idea || '').trim() || (assistantTrack === 'art' ? '清晨薄雾漫过冷杉山谷，一束金光穿透云隙缓慢推进' : '孙悟空跃过南天门，金箍棒起势横扫震退前排，稳落石门中轴');
-    var n = count || (assistantTrack === 'art' ? 3 : 4);
-    var lensList = assistantTrack === 'art' ? ['24mm 远景', '35mm 全景', '50mm 中景', '85mm 局部'] : ['28mm 全景', '35mm 中景', '50mm 近景', '24mm 跟拍'];
-    var dur = pace === 'combat' ? '2.0s' : (pace === 'ambient' ? '6.0s' : '4.0s');
-    var beats = assistantTrack === 'art'
-      ? ['建置氛围与光影方向', '雾霭/光柱缓慢动态推移', '呼吸感收束定格']
-      : ['起势：压低重心与视线锁敌', '接触：高速击打/闪避微震', '受击反馈：尘埃碎屑与位移', '落点收势：稳住重心留出下镜尾帧'];
-    var shots = [];
-    for (var i = 0; i < n; i++) {
-      var beat = beats[i % beats.length];
-      shots.push({
-        no: i + 1,
-        lens: lensList[i % lensList.length],
-        dur: dur,
-        title: (assistantTrack === 'art' ? '意境镜 ' : '分镜 ') + (i + 1) + ' · ' + beat.split('：')[0],
-        desc: (i > 0 ? '承接镜 ' + i + ' 尾帧位置与光影；' : '') + clean + '。重点：' + beat + '。'
-      });
+    /* 四格起势/加速/命中/收势 + end_pose + 受击反应 + 轴线方向跨镜传递（video-spec 纯逻辑） */
+    if (VS && VS.planShots) {
+      return VS.planShots(idea, { count: count, pace: pace, track: assistantTrack });
     }
-    return shots;
+    return [];
   }
 
   function renderLessonsTab() {
     var box = $('assistantLessonsBody');
     box.innerHTML =
       '<div class="assistant-note">避免「失败 → 放弃 → 再抽 → 又失败」。每次打回只改 <strong>1 个条件</strong>，写清根因与解法，开拍前先过一遍。</div>' +
-      '<button class="btn btn-brand btn-sm btn-block" id="addLessonBtn" style="margin-bottom:10px">+ 新增一条避坑经验</button>' +
+      '<button class="btn btn-brand btn-sm btn-block" id="addLessonBtn" style="margin-bottom:10px">' + icon('plus') + '<span>新增一条避坑经验</span></button>' +
       state.lessons.map(function (l) {
         return '<div class="lesson-card"><span class="ltag">' + esc(l.cat) + '</span><strong>' + esc(l.title) + '</strong><p><b>成因：</b>' + esc(l.cause) + '<br><b>改法：</b>' + esc(l.fix) + '</p></div>';
       }).join('');
@@ -3457,7 +4027,7 @@
   $('minimapWrap').addEventListener('pointerdown', function () { fitAll(); });
 
   /* ================= 侧栏抽屉 / 工具坞 / 顶栏绑定 ================= */
-  function isMobile() { return window.innerWidth <= 760; }
+  function isMobile() { return window.innerWidth <= 768; }
 
   /* ---- 自定义选择器：全站不用原生 select 下拉（移动端深色大块丑） ---- */
   var sheetEl = null;
@@ -3491,9 +4061,26 @@
     var items = p.episodes.map(function (item) {
       return { id: item.id, title: item.name, sub: item.nodes.length + ' 节点 · ' + (item.sub || '分集画布'), active: item.id === active.id };
     });
-    items.push({ id: '__new', title: '＋ 新建一集画布', sub: '', active: false });
+    items.push({ id: '__new', title: '新建一集画布', sub: '', active: false });
+    items.push({ id: '__rename', title: '改名当前集', sub: active.name, active: false });
+    items.push({ id: '__delete', title: '删除当前集', sub: '至少保留一集，可撤销', active: false });
     openSheet('切换分集', items, function (it) {
       if (it.id === '__new') { $('newEpBtn').click(); return; }
+      if (it.id === '__rename') {
+        var name = window.prompt('分集改名：', active.name);
+        if (name && name.trim()) { active.name = name.trim(); renderWorkspace(); save(); }
+        return;
+      }
+      if (it.id === '__delete') {
+        if (p.episodes.length <= 1) return toast('至少保留一集');
+        if (!window.confirm('删除分集「' + active.name + '」及其节点？此操作可撤销（Ctrl+Z）。')) return;
+        pushHistory();
+        p.episodes = p.episodes.filter(function (x) { return x.id !== active.id; });
+        p.activeEpisodeId = p.episodes[0].id;
+        selectedNodeId = null; closeEditPanel(); closeGenPanel();
+        renderWorkspace(); fitAll(); save(); toast('已删除当前集');
+        return;
+      }
       if (it.id === active.id) return;
       p.activeEpisodeId = it.id; selectedNodeId = null; selectedEdgeId = null; closeEditPanel();
       closeMobileDrawer();
@@ -3512,7 +4099,8 @@
     btn.type = 'button'; btn.className = 'cs-btn';
     function syncLabel() {
       var o = sel.options[sel.selectedIndex];
-      btn.innerHTML = '<span class="cs-btn-label">' + esc(o ? o.textContent : '') + '</span><span class="cs-btn-arrow">▾</span>';
+      btn.innerHTML = '<span class="cs-btn-label">' + esc(o ? o.textContent : '') + '</span><span class="cs-btn-arrow">' + icon('chevronDown') + '</span>';
+      hydrateIcons(btn);
     }
     syncLabel();
     sel.parentNode.insertBefore(btn, sel.nextSibling);
@@ -3603,17 +4191,31 @@
     b.onclick = function () {
       assistantTrack = b.getAttribute('data-track');
       $('assistantTrackSeg').querySelectorAll('.seg-btn').forEach(function (x) { x.classList.toggle('active', x === b); });
-      $('shotPaceSelect').value = assistantTrack === 'art' ? 'ambient' : 'combat';
+      $('shotPaceSelect').value = assistantTrack === 'art' ? 'drama' : 'normal';
     };
   });
   var lastIdea = null;
   $('splitBtn').onclick = function () {
     lastIdea = $('ideaInput').value;
-    lastShots = splitIdeaShots(lastIdea, Number($('shotCountSelect').value), $('shotPaceSelect').value);
+    var paceSel = $('shotPaceSelect');
+    /* 打斗动词自动建议武打档（文戏不套快切：只有检测到打斗才切） */
+    if (VS && paceSel.value === 'normal' && VS.suggestPace(lastIdea, assistantTrack) === 'combat') {
+      paceSel.value = 'combat';
+      toast('检测到打斗动词，已自动建议「武打快切」档（单镜1.5–2.5s防慢动作）');
+    }
+    lastShots = splitIdeaShots(lastIdea, Number($('shotCountSelect').value), paceSel.value);
     $('shotPreview').innerHTML = lastShots.map(function (s, idx) {
-      return '<div class="shot-card"><div class="shot-card-head"><span class="shot-no">' + s.no + '</span><span>' + esc(s.title) + '</span><span class="shot-meta">' + esc(s.lens) + ' · ' + esc(s.dur) + '</span></div>' +
-        '<textarea class="shot-edit" data-shot-idx="' + idx + '" rows="3" title="可编辑本镜描述">' + esc(s.desc) + '</textarea></div>';
-    }).join('') + '<p class="muted-sm">预览可直接改每镜描述；确认无误后点「铺到画布」，每镜自动建脚本→图片→视频并连好脚本/提示词/首帧边（不自动运行）。</p>';
+      return '<div class="shot-card"><div class="shot-card-head"><span class="shot-no">' + s.no + '</span><span>' +
+        esc(s.title) + '</span><span class="shot-meta">' + esc(s.lens) + ' · ' + esc(s.dur) + ' · ' +
+        esc(VS ? VS.PACE_PRESETS[s.pace].name : s.pace) + '</span></div>' +
+        '<div class="shot-desc">' + esc(s.start_pose) + '<br>' + esc(s.accelerate) + '<br>' +
+        esc(s.impact) + '<br>' + esc(s.receiver_reaction) + '<br>' + esc(s.end_pose) +
+        '<br>轴线：' + esc(s.screen_left) + '在左 / ' + esc(s.screen_right) + '在右，' +
+        esc(s.facing) + '，方向' + esc(s.motion_direction) +
+        (s.splitHint ? '<br><strong>' + esc(s.splitHint) + '</strong>' : '') + '</div>' +
+        '<textarea class="shot-edit" data-shot-idx="' + idx + '" rows="3" title="可编辑本镜描述">' +
+        esc(s.desc) + '</textarea></div>';
+    }).join('') + '<p class="muted-sm">每镜四格起势/加速/命中/收势，描述按节拍拆不复读整句。确认后点「铺到画布」：自动建人物资产占位+每镜脚本/首帧/视频+尾帧接力锁定+合成节点（不自动运行）。</p>';
   };
   $('generatePipelineBtn').onclick = function () {
     if (!lastShots || lastIdea !== $('ideaInput').value) {
@@ -3630,28 +4232,77 @@
     var exist = ep().nodes;
     var baseX = exist.length ? Math.min.apply(null, exist.map(function (n) { return n.x; })) : 80;
     var baseY = exist.length ? Math.max.apply(null, exist.map(function (n) { return n.y + n.h; })) + 90 : 120;
-    var prevVid = null;
+    /* 人物资产占位：角色卡逐字复用、身份参考回基准图 */
+    var charN = makeNode('image', baseX, baseY, '人物资产 · 主角三视图占位',
+      '角色卡（逐字复用，换装只改服装段）：主角长相/发型/服装/配色在此锁定。纯浅灰背景三视图（正面、侧面、背面）同比例站立，无文字无水印，作为全剧唯一身份基准，后续每镜身份参考回此图不逐代传。' +
+      (style ? ' 风格契约：' + style : ''),
+      { badge: '人物资产占位', config: { ph: 'ph-img', pill: '角色卡 · 三视图' } });
+    ep().nodes.push(charN);
+    var prevVid = null, vidNodes = [];
     lastShots.forEach(function (shot, idx) {
-      var x = baseX + idx * 410;
+      var x = baseX + (idx + 1) * 420;
       var scriptN = makeNode('script', x, baseY, '脚本 · ' + shot.title,
         shot.desc + '（' + shot.lens + ' / ' + shot.dur + '）' + (style ? '\n风格契约：' + style : ''),
         { badge: '分镜脚本', executor: 'claude-self' });
-      var imgN = makeNode('image', x, baseY + 260, '图片 · ' + shot.title + '首帧',
-        '按脚本生成首帧：' + shot.desc + (style ? ' 风格契约：' + style : ''),
-        { badge: '待生成首帧', config: { ph: 'ph-img', pill: shot.lens + ' · 首帧' } });
+      var imgN = makeNode('image', x, baseY + 260,
+        '图片 · ' + shot.title + (idx === 0 ? '首帧' : '尾帧目标'),
+        '按脚本生成' + (idx === 0 ? '首帧' : '尾帧目标图') + '：' + shot.desc +
+          ' 收势：' + shot.end_pose + (style ? ' 风格契约：' + style : ''),
+        { badge: idx === 0 ? '待生成首帧' : '尾帧目标', config: { ph: 'ph-img', pill: shot.lens + (idx === 0 ? ' · 首帧' : ' · 尾帧') } });
       var vidN = makeNode('video', x, baseY + 560, '视频 · ' + shot.title,
-        shot.desc + '（' + shot.lens + ' / ' + shot.dur + '）' + (style ? ' 风格契约：' + style : ''),
+        shot.desc + '（' + shot.lens + ' / ' + shot.dur + '）',
         { badge: shot.dur, config: { ph: 'ph-vid', pill: shot.lens + ' · ' + shot.dur } });
+      if (VS) {
+        vidN.config.gen = VS.migrateGen({
+          pace: shot.pace, impactSlowmo: shot.pace === 'impact',
+          durationSec: shot.durationSec, duration: shot.dur,
+          linkMode: prevVid ? 'tail' : 'anchor',
+          dependsOnNodeId: prevVid ? prevVid.id : null
+        }, vidN, proj().ratio);
+        vidN.config.gen.promptSrc.scene = shot.desc;
+        vidN.config.gen.promptSrc.beats = shot.start_pose + '；' + shot.accelerate + '；' +
+          shot.impact + '；' + shot.receiver_reaction + '；' + shot.end_pose;
+        vidN.config.gen.promptSrc.limits = '轴线：' + shot.screen_left + '画面左侧、' +
+          shot.screen_right + '右侧，' + shot.facing + '，运动方向' + shot.motion_direction +
+          '；一镜一个主动作；end_pose：' + shot.end_pose;
+      }
       ep().nodes.push(scriptN, imgN, vidN);
       ep().edges.push(makeEdge(scriptN.id, 'out', imgN.id, 'in', '脚本', 'edge-text'));
       ep().edges.push(makeEdge(scriptN.id, 'out', vidN.id, 'in', '提示词', 'edge-text'));
-      ep().edges.push(makeEdge(imgN.id, 'out', vidN.id, 'in', '首帧', 'edge-image'));
-      if (prevVid) ep().edges.push(makeEdge(prevVid.id, 'out', imgN.id, 'in', '参考图', 'edge-cross'));
+      ep().edges.push(makeEdge(charN.id, 'out', imgN.id, 'in', '参考图', 'edge-cross'));
+      if (!prevVid) {
+        var fe = makeEdge(imgN.id, 'out', vidN.id, 'in', '首帧', 'edge-image'); fe.order = 0;
+        ep().edges.push(fe);
+      } else {
+        /* 镜间尾帧依赖锁定：上镜→预览尾帧→本镜首帧，本镜图作尾帧目标（首尾帧模式） */
+        var tailN = makeNode('image', x - 190, baseY + 560, '尾帧 · 镜' + idx,
+          '上镜通过后抽正式尾帧作本镜首帧（当前预览占位，下游锁定等验收）。',
+          { badge: '等上游验收', config: { ph: 'ph-tail', pill: '★ 尾帧→首帧', isTail: true,
+            fromNodeId: prevVid.id, previewTail: true } });
+        tailN.w = 160; tailN.h = 120;
+        ep().nodes.push(tailN);
+        ep().edges.push(makeEdge(prevVid.id, 'out', tailN.id, 'in', '提取尾帧', 'edge-cross'));
+        var fe2 = makeEdge(tailN.id, 'out', vidN.id, 'in', '首帧', 'edge-image'); fe2.order = 0;
+        ep().edges.push(fe2);
+        var le = makeEdge(imgN.id, 'out', vidN.id, 'in', '尾帧', 'edge-image'); le.order = 0;
+        ep().edges.push(le);
+        if (vidN.config.gen) vidN.config.gen.dependsViaTailId = tailN.id;
+      }
+      vidNodes.push(vidN);
       prevVid = vidN;
       selectedNodeId = vidN.id;
     });
+    /* 合成节点：选段边按镜序连好 */
+    var composeN = makeNode('compose', baseX + (lastShots.length + 1) * 420, baseY + 560,
+      '合成 · 全片', '按镜序选段合成成片（段序可在编辑面板调整，音轨 WebAudio 混入）。',
+      { badge: '选段合成', config: { ph: 'ph-compose', pill: '选段合成' } });
+    ep().nodes.push(composeN);
+    vidNodes.forEach(function (v, i) {
+      var ce = makeEdge(v.id, 'out', composeN.id, 'in', '选段', 'edge-cross'); ce.order = i;
+      ep().edges.push(ce);
+    });
     renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); fitAll(); save();
-    toast('已铺 ' + lastShots.length + ' 镜流水线（脚本→图片→视频，边已连好，未自动运行）');
+    toast('已铺 ' + lastShots.length + ' 镜（人物占位+四格拆镜+尾帧接力锁定+合成节点，时长/动作档已写入，未自动运行）');
   };
 
   /* 工具坞 */
@@ -3823,12 +4474,22 @@
     splitNodeByDuration: splitNodeByDuration, refreshTailForNode: refreshTailForNode,
     tailToNextShot: tailToNextShot, renderNodes: renderNodes,
     select: function (id) { selectedNodeId = id; renderNodes(); renderSelectionBar(); },
-    saveNow: function () { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+    saveNow: function () { persistState(); },
+    persistState: persistState, hydrateMediaIn: hydrateMediaIn,
+    runCompose: runCompose, splitIdeaShots: splitIdeaShots,
+    renderGenPanel: renderGenPanel, openEditPanel: openEditPanel,
+    renderAssetsView: renderAssetsView, showView: showView,
+    openAssistantTab: openAssistantTab, insertGenRef: insertGenRef
   };
   /* 初始化 */
   applyTheme();
   hydrateIcons(document);
   showView(state.viewMode || 'home');
+  hydrateMediaIn(state).then(function () {
+    markMediaLostBadges();
+    if (state.viewMode === 'home') renderHome(); else renderWorkspace();
+    save(); /* 旧 localStorage 内嵌媒体首次保存自动迁 IndexedDB */
+  });
   /* 空闲时预加载导演台 UE 人偶模型，打开导演台不再干等 733KB */
   var preloadDirector = function () { if (window.DirectorStage && window.DirectorStage.preload) window.DirectorStage.preload(); };
   preloadDirector();

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const sandbox = { module: { exports: {} }, console, TextEncoder, TextDecoder, Buffer, atob, btoa };
+const sandbox = { module: { exports: {} }, console, TextEncoder, TextDecoder, Buffer, atob, btoa, Blob, Response, DecompressionStream };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(new URL('../src/video-spec.js', import.meta.url), 'utf8'), sandbox);
 const VS = sandbox.module.exports;
@@ -40,11 +40,14 @@ test('音频单独：2.0拦截，2.5放行', () => {
   assert.ok(VS.validateGen({ gen: gen('seedance-2.0'), slots: s }).errors.length);
   assert.deepEqual(VS.validateGen({ gen: gen('seedance-2.5'), slots: s }).errors, []);
 });
-test('首尾帧+全参考冲突降级不静默', () => {
+test('首尾帧+全参考冲突未二选一拦截，选后落具体模式', () => {
   const s = VS.deriveSlots([inp('首帧','a'), inp('尾帧','b'), inp('参考图','c')]);
   const v = VS.validateGen({ gen: gen('h3-fl2va'), slots: s });
   assert.equal(v.conflict, true);
-  assert.ok(v.degradations.some(d => d.code === 'fl-ref-conflict'));
+  assert.ok(v.errors.some(e => e.includes('未二选一'))); // 不导出 mode:conflict
+  const vFl = VS.validateGen({ gen: gen('h3-fl2va', { conflictChoice: 'keep-fl' }), slots: s });
+  assert.equal(vFl.mode, 'fl2v'); assert.deepEqual(vFl.errors, []);
+  assert.equal(vFl.effective.refImages.length, 0);
   const g2 = gen('h3-ref2va', { conflictChoice: 'keep-ref' });
   const v2 = VS.validateGen({ gen: g2, slots: s });
   assert.equal(v2.mode, 'ref'); assert.equal(v2.effective.refImages.length, 3);
@@ -100,4 +103,185 @@ test('results回包解析', () => {
   const res = VS.parseResultsPackage(zip);
   assert.equal(res[0].id, 'n1'); assert.match(res[0].output, /^data:video\/mp4/);
   assert.match(res[0].tailFrame, /^data:image\/jpeg/);
+});
+
+const MP4_B64 = Buffer.concat([Buffer.from([0,0,0,24]), Buffer.from('ftypisom'), Buffer.alloc(32)]).toString('base64');
+const WEBM_B64 = Buffer.concat([Buffer.from([0x1A,0x45,0xDF,0xA3]), Buffer.alloc(32)]).toString('base64');
+
+test('导出校验：派活文本/http假素材/MIME对不上槽位拦截', () => {
+  const fake = VS.validateGen({ gen: gen('seedance-2.0'), forExport: true,
+    slots: VS.deriveSlots([inp('首帧','a',{ value: '「派活任务单」视频节点→其他 Muse' })]) });
+  assert.ok(fake.errors.some(e => e.includes('不是媒体本体')));
+  const http = VS.validateGen({ gen: gen('seedance-2.0'), forExport: true,
+    slots: VS.deriveSlots([inp('参考图','a',{ value: 'https://example.com/x.jpg' })]) });
+  assert.ok(http.errors.some(e => e.includes('http 链接不是本体')));
+  const wrong = VS.validateGen({ gen: gen('seedance-2.0'), forExport: true,
+    slots: VS.deriveSlots([inp('首帧','a',{ value: 'data:video/mp4;base64,' + MP4_B64 })]) });
+  assert.ok(wrong.errors.some(e => e.includes('类型对不上槽位')));
+  const ok = VS.validateGen({ gen: gen('seedance-2.0'), forExport: true,
+    slots: VS.deriveSlots([inp('首帧','a')]) });
+  assert.deepEqual(ok.errors, []);
+});
+
+test('冲突确认降级后落具体模式（Seedance混用/Muse尾帧降级）', () => {
+  const s = VS.deriveSlots([inp('首帧','a'), inp('尾帧','b'), inp('参考图','c')]);
+  const sd = VS.validateGen({ gen: gen('seedance-2.0'), slots: s });
+  assert.equal(sd.mode, 'ref'); assert.ok(sd.degradations.length);
+  const muse = VS.validateGen({ gen: gen('muse-video'),
+    slots: VS.deriveSlots([inp('首帧','a'), inp('尾帧','b')]) });
+  assert.equal(muse.mode, 'ref');
+  assert.equal(muse.effective.refImages.length, 2); // 首帧#1 + 尾帧末位
+  assert.equal(muse.effective.refImages[1].convertedFrom, '尾帧');
+});
+
+test('Seedance首帧与参考图编号顺延不撞车', () => {
+  const g = gen('seedance-2.0');
+  const s = VS.deriveSlots([inp('首帧','a'), inp('尾帧','b'),
+    inp('参考图','c',{order:0}), inp('参考图','d',{order:1})]);
+  const v = VS.validateGen({ gen: g, slots: s });
+  const c = VS.convertPrompt({ gen: g, effective: v.effective });
+  assert.match(c.text, /首帧=@图片1，尾帧=@图片2/);
+  assert.match(c.text, /@图片3 只参考/);
+  assert.match(c.text, /@图片4 只参考/);
+});
+
+test('Muse包assets命名ref1.jpg起且映射表齐全', () => {
+  const g = gen('muse-video');
+  const s = VS.deriveSlots([inp('首帧','a'), inp('参考图','c',{order:0})]);
+  const v = VS.validateGen({ gen: g, slots: s, forExport: true });
+  const pkg = VS.buildTaskPackage([{ node: { id: 'n1', title: '镜1' }, gen: g, validation: v,
+    converted: VS.convertPrompt({ gen: g, effective: v.effective }), dependsOn: [] }], {});
+  assert.deepEqual(pkg.jobs[0].ascii_ref_names, ['ref1.jpg', 'ref2.jpg']);
+  assert.ok(pkg.files.some(f => f.path === 'assets/ref1.jpg'));
+  assert.ok(pkg.files.some(f => f.path === 'assets/ref2.jpg'));
+  assert.equal(pkg.jobs[0].ref_name_map.length, 2);
+  assert.match(pkg.jobs[0].prompt, /ref1\.jpg/);
+});
+
+test('已通过上游不生成job，只进跳过清单', () => {
+  const g = gen('h3-fl2va');
+  const mk = (id, extra) => Object.assign({ node: { id, title: id }, gen: g,
+    validation: VS.validateGen({ gen: g, slots: VS.deriveSlots([inp('首帧','a')]) }),
+    converted: { text: 'x', notes: [] }, dependsOn: [] }, extra || {});
+  const pkg = VS.buildTaskPackage([mk('up', { alreadyPassed: true }), mk('down')], {});
+  assert.equal(pkg.jobs.length, 1); assert.equal(pkg.jobs[0].id, 'down');
+  assert.ok(pkg.skipped.some(x => x.id === 'up' && x.reason.includes('不重跑')));
+});
+
+test('rev对override不盲、素材尾部变化可检出', () => {
+  const g = gen('seedance-2.0');
+  const s = VS.deriveSlots([inp('首帧','a')]);
+  const v = VS.validateGen({ gen: g, slots: s });
+  const base = { node: { id: 'n1', title: '镜1' }, gen: g, validation: v,
+    converted: { text: '自动版', notes: [] }, dependsOn: [] };
+  const rev1 = VS.buildTaskPackage([base], {}).jobs[0].canvas_rev;
+  g.promptOverride['seedance-2.0'] = '人工版';
+  const rev2 = VS.buildTaskPackage([base], {}).jobs[0].canvas_rev;
+  assert.notEqual(rev1, rev2);
+  const big = 'data:image/jpeg;base64,' + 'A'.repeat(400000);
+  const s2 = VS.deriveSlots([inp('首帧','a',{ value: big })]);
+  const r1 = VS.jobRev({ id: 'n1' }, g, VS.effectiveSlots(s2, g, 'i2v-first'), 'x');
+  const s3 = VS.deriveSlots([inp('首帧','a',{ value: big.slice(0, -1) + 'B' })]);
+  const r2 = VS.jobRev({ id: 'n1' }, g, VS.effectiveSlots(s3, g, 'i2v-first'), 'x');
+  assert.notEqual(r1, r2);
+});
+
+test('机器预检：魔数/status=failed/时长比对', () => {
+  const cap = VS.caps('seedance-2.0');
+  const good = VS.machineCheckTake({ output: 'data:video/mp4;base64,' + MP4_B64,
+    tailFrame: 'data:image/jpeg;base64,/9j/abc', expectedDuration: 5,
+    machineCheck: { duration: 5.2 } }, cap);
+  assert.equal(good.ok, true);
+  const fake = VS.machineCheckTake({ output: 'data:video/mp4;base64,' + WEBM_B64,
+    tailFrame: 'x' }, cap);
+  assert.equal(fake.ok, false);
+  assert.ok(fake.checks.some(c => c.name === '容器魔数' && c.ok === false));
+  const failed = VS.machineCheckTake({ status: 'failed',
+    output: 'data:video/mp4;base64,' + MP4_B64, tailFrame: 'x' }, cap);
+  assert.equal(failed.ok, false);
+  const durBad = VS.machineCheckTake({ output: 'data:video/mp4;base64,' + MP4_B64,
+    tailFrame: 'x', expectedDuration: 5, machineCheck: { duration: 12 } }, cap);
+  assert.equal(durBad.ok, false);
+  const http = VS.machineCheckTake({ output: 'https://example.com/v.mp4', tailFrame: 'x' }, cap);
+  assert.equal(http.ok, false);
+});
+
+test('回包deflate zip可解（DecompressionStream）', async () => {
+  const { deflateRawSync } = await import('node:zlib');
+  const files = [
+    { path: 'results.json', text: JSON.stringify({ results: [{ id: 'n1', status: 'failed',
+      output: 'outputs/n1.mp4', duration: 5 }] }) },
+    { path: 'outputs/n1.mp4', bytes: Buffer.from(MP4_B64, 'base64') }];
+  // 手工组 deflate zip（本地头+中央目录）
+  const chunks = [], central = []; let offset = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.path);
+    const data = f.bytes ? Buffer.from(f.bytes) : Buffer.from(f.text);
+    const comp = deflateRawSync(data);
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4);
+    head.writeUInt16LE(0x0800, 6); head.writeUInt16LE(8, 8);
+    head.writeUInt32LE(comp.length, 18); head.writeUInt32LE(data.length, 22);
+    head.writeUInt16LE(name.length, 26);
+    chunks.push(head, name, comp);
+    const cen = Buffer.alloc(46);
+    cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6);
+    cen.writeUInt16LE(0x0800, 8); cen.writeUInt16LE(8, 10);
+    cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(data.length, 24);
+    cen.writeUInt16LE(name.length, 28); cen.writeUInt32LE(offset, 42);
+    central.push(cen, name);
+    offset += 30 + name.length + comp.length;
+  }
+  const cenSize = central.reduce((a, c) => a + c.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cenSize, 12); end.writeUInt32LE(offset, 16);
+  const zip = Buffer.concat([...chunks, ...central, end]);
+  const res = await VS.parseResultsPackageAsync(new Uint8Array(zip));
+  assert.equal(res[0].id, 'n1'); assert.equal(res[0].status, 'failed');
+  assert.match(res[0].output, /^data:video\/mp4/);
+  assert.equal(VS.machineCheckTake(res[0], VS.caps('seedance-2.0')).ok, false);
+});
+
+test('动作档注入：防果冻/防慢动作/打击感/锁定行进提示词', () => {
+  const g = gen('seedance-2.0', { pace: 'combat', durationSec: 2 });
+  const v = VS.validateGen({ gen: g, slots: VS.deriveSlots([inp('首帧','a')]) });
+  const c = VS.convertPrompt({ gen: g, effective: v.effective, styleContract: '东方暗金写实' });
+  for (const kw of ['正常速度', '禁止全程慢动作', '起势蓄力', '陡加速', '镜头轻震', '后滑半步',
+    '蹬地拧腰胯', '踩实', '果冻', '命中帧对齐', '身份参考回基准图', '角色卡', '东方暗金写实', '打空气']) {
+    assert.ok(c.text.includes(kw), '缺注入词: ' + kw);
+  }
+  const drama = gen('seedance-2.0', { pace: 'drama' });
+  const cd = VS.convertPrompt({ gen: drama, effective: v.effective });
+  assert.ok(!cd.text.includes('武打快切'));
+  assert.ok(cd.text.includes('文戏舒缓'));
+  // 命中慢镜开关默认关：pace=impact 但未开开关按武打档
+  assert.equal(VS.paceOf({ pace: 'impact', impactSlowmo: false }).id, 'combat');
+  assert.equal(VS.paceOf({ pace: 'impact', impactSlowmo: true }).id, 'impact');
+});
+
+test('题材门控与空词黑名单警告', () => {
+  const g = gen('seedance-2.0', { pace: 'drama' });
+  g.promptSrc.scene = '主角挥剑劈砍，踢飞对手，高质量电影感流畅打斗';
+  const v = VS.validateGen({ gen: g, slots: VS.deriveSlots([inp('首帧','a')]) });
+  assert.ok(v.warnings.some(w => w.includes('武打快切')));
+  assert.ok(v.warnings.some(w => w.includes('空词黑名单')));
+  assert.equal(VS.suggestPace('挥剑劈砍格挡', 'story'), 'combat');
+  assert.equal(VS.suggestPace('挥剑劈砍格挡', 'art'), 'drama');
+});
+
+test('拆镜四格+轴线传递+时长估算+不整句复读', () => {
+  const shots = VS.planShots('悟空跃过南天门，金箍棒横扫震退天兵，稳落石门中轴收势',
+    { count: 3, pace: 'combat', track: 'story' });
+  assert.equal(shots.length, 3);
+  for (const sh of shots) {
+    assert.ok(sh.start_pose && sh.accelerate && sh.impact && sh.end_pose && sh.receiver_reaction);
+    assert.equal(sh.motion_direction, '左→右（跨镜不变，不越轴）');
+    assert.ok(sh.durationSec >= 1.5 && sh.durationSec <= 2.5);
+  }
+  assert.ok(!shots[0].desc.includes('稳落石门')); // 按节拍拆，不复读整句
+  assert.equal(VS.estimateShotDuration({ pace: 'combat', beats: 2, burst: true }), 1.2);
+  assert.ok(VS.estimateShotDuration({ pace: 'drama', beats: 2, dialogueLines: 2 }) >= 4);
+  assert.equal(VS.ACCEPT_CHECKLIST.length, 6);
 });
