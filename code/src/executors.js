@@ -216,10 +216,15 @@ Muse / Gemini 执行后回填，绝不假装生成。
       智能引用: task.autoLink ? ('开：' + (task.autoLinkText || '上游文本/脚本已拼入提示词')) : '关',
       模型说明: '偏好模型仅为用户偏好；该模型不可用时自动换可用模型生成，并在自检说明中写明实际使用的模型。',
       提示词: task.prompt || '',
+      视频规格: task.videoSpec || null,
       输入: (task.inputs || []).map(function (i) {
+        var isMedia = typeof i.value === 'string' &&
+          (i.value.indexOf('data:') === 0 || i.value.indexOf('blob:') === 0);
         return { 来源节点: i.fromTitle, 角色: i.role, 类型: i.kind,
-          内容: typeof i.value === 'string' && i.value.length > 500
-          ? i.value.slice(0, 500) + '…（已截断，完整内容见画布节点）': i.value};
+          用途: i.refUse || '', 顺序: i.order,
+          内容: isMedia
+            ? '（素材本体见任务包 assets/，请用画布「导出任务包」带本体；本任务单不内嵌大媒体）'
+            : i.value };
       }),
       引用链: (task.inputs || []).map(function (i) {
         return '←' + (i.role || '参考') + '·' + i.fromTitle +
@@ -269,5 +274,5 @@ Muse / Gemini 执行后回填，绝不假装生成。
     });
   }
 
-  window.Executors = { list: list, run: run};
+  window.Executors = { list: list, run: run, buildTaskSheet: buildTaskSheet };
 })();

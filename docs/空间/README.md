@@ -55,3 +55,30 @@
 - JuneYaooo/rea-video：逐镜头视频拆解/VIDEO.md，Apache-2.0；只读参考格式。
 - JoasASantos/REA-Prompts：逆向提示词库，MIT。
 - 角色颜色：每名角色独立克隆材质，按序号自动配色（1蓝#4F8EF7、2红#E0524D、粉/橙/紫/绿轮换）；共用材质会导致全员同色，禁止。男女8档素体骨骼缩放保持，女性默认与男性不同色。
+
+## 三模型对齐批次0-4（2026-12-22 云电脑代码先落地，未部署空间、未推 GitHub）
+- 新模块 `code/src/video-spec.js`（纯逻辑，浏览器 `window.VideoSpec` + Node 单测）：
+  MODEL_CAPS（h3-fl2va/h3-ref2va/muse-video/seedance-2.0/2.0-fast/2.5/2.5-flash/2.6/1.x历史/kling·veo·sora占位）、
+  统一字段迁移（旧 seedance→seedance-2.0、duration字符串→durationSec、res→resTier、pending→draft、
+  边 role 音频→参考音频/首帧(跨集)→首帧、edge.order/refUse/trim）、三级校验
+  （errors拦截/degradations需确认不静默/warnings自动映射+未核实标注）、提示词转换
+  （H3三段/六段 `<Picture 1>`、Seedance `@图片1`/API线`图片1`、Muse六段式+ASCII名）、
+  任务包 zip（jobs+assets素材本体+manifest，修500字截断）、results回包解析（id/rev/hash，变了标stale）。
+  格式定版见 `docs/任务包与回包格式.md`。空间版复刻时整文件可搬，UI 接入点在 app.js。
+- app.js 接入：视频面板模式分段（文生/首帧/首尾帧/全参考+自动）、首尾槽卡、三组参考有序条带
+  （编号/用途标签/左右移排序/超限标红）、冲突二选一、校验红黄条、六段结构化编辑+按模型预览/override、
+  参数（时长秒/比例/档位旁注实际值/候选/种子/衔接/引用线）；连线按源媒体类型推断
+  （音频→参考音频、视频→参考视频、上传按文件类型），连边即拦超限；节点状态色+模式/模型/参考计数徽章，
+  节点上通过/打回；状态机 draft/queued/running/review/passed/rejected/stale/locked，
+  仅 passed 抽正式尾帧（未验收预览尾帧不可连首帧）、下游锁定、上游打回下游 stale+换新尾帧、
+  打回分类对齐脚本包 review.py（random/motion/continuity/quality/identity/audio/machine/other，≤3次超限停）、
+  takes 多版本可切换；时长超限拆段建接力链；导出单/批任务包（独立先行、同模型排一起、锁定跳过列清单）、
+  导入回包回填成片+尾帧进 review。导演台 director.js 未动，UE 人偶未动。
+- 教训：migrateState 在 state 初始化时调用，此时模块内 `VS` 变量尚未赋值，
+  迁移函数必须直读 `window.VideoSpec`，否则旧数据迁移静默不跑（无头实测抓到）。
+  FL2VA 参考图上限 0：连参考图会被连边拦截，首尾+全参考冲突态主要经切模型进入，面板二选一处理。
+- 本地实测（2026-12-22）：单测 `code/tests/video-spec.test.mjs` 10/10；
+  无头 Chromium E2E 20/20（旧迁移、首尾帧、参考图第10张拦截、参考视频/音频推断、音频单独、
+  冲突降级、任务包解包核本体、回包回填/stale、验收门锁定/解锁/正式尾帧/打回stale、拆段、
+  手机390视口无溢出+热区44px、控制台无报错）；导出 H3 jobs 经脚本包 runner --dry-run 验证
+  （独立先行、链式等上游验收）。未测：真机触摸/帧率、空间版、真模型生成、deflate zip 回包（只解 store 并明确报错）。

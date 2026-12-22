@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "dev": "node server.mjs 5173"
+    "dev": "node server.mjs 5173",
+    "test": "node --test tests/video-spec.test.mjs"
   },
   "license": "MIT"
 }
