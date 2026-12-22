@@ -198,7 +198,7 @@
     { id: 'contact', label: '接触帧真碰到', hint: '兵器/拳脚真接触，有受击反冲，命中瞬间是全镜最快一帧' },
     { id: 'tail-pose', label: '尾帧收势停住', hint: '收势完成态清晰，可作下一镜首帧' },
     { id: 'axis', label: '轴线方向不反打', hint: '左右站位、面朝方向、运动方向跨镜一致' },
-    { id: 'identity', label: '身份/人数/肢体/道具', hint: '脸、发型、服装、人数、手部、道具特征与位置不变' },
+    { id: 'identity', label: '身份/人数/肢体/道具', hint: '脸、发型、服装、人数、手部、道具与锚点物（怀中物）特征位置不变，不丢不换手' },
     { id: 'scene-dna', label: '场景DNA不穿帮', hint: '地标/光源方向/地面破坏状态跨镜一致，破坏只增不减' },
     { id: 'state-handoff', label: '状态交接单齐', hint: '尾帧位置/朝向/持手武器/伤势/破坏程度可直接接下一镜' },
     { id: 'params', label: '参数核对', hint: '时长/画幅/模型档位与任务包一致，声音与命中帧对齐' }
@@ -258,6 +258,18 @@
   function isCrowdFight(text) {
     return /一对多|围攻|群战|众人|三人|四人|五人|天兵|士兵|群|围住|包围/.test(String(text || ''));
   }
+  /* 赵子龙长坂坡参考片补缺（2026-12-22，暗黑水墨动漫/雨夜火海/怀抱阿斗/白马冲阵）：
+   * 已有环境微动/道具锁定/0.5秒钩子不重复；只补持续氛围层、锚点物贯穿、坐骑冲阵，
+   * 且按关键词条件注入，普通打戏不加长提示词（防稀释）。 */
+  function hasBattleAtmo(text) {
+    return /雨夜|暴雨|火海|战场|烟尘|硝烟|风沙|暴雪|烽火|火光冲天/.test(String(text || ''));
+  }
+  function hasAnchorProp(text) {
+    return /怀抱|抱着|怀中|襁褓|阿斗|婴儿|背着孩子|护着孩子|信物|锚点物/.test(String(text || ''));
+  }
+  function hasMount(text) {
+    return /骑马|白马|战马|坐骑|冲阵|骑乘|马背上/.test(String(text || ''));
+  }
   function isUltimate(text) { return /大招|绝招|必杀|爆发|终极|全力一击/.test(String(text || '')); }
   /* 打戏注入行：仅打斗镜生效（武打/命中档或打斗动词够多），文戏不套 */
   function fightInjectLine(gen, text) {
@@ -266,8 +278,11 @@
     if (!(pace.id === 'combat' || pace.id === 'impact' || combatScore(t) >= 3)) return '';
     var style = detectFightStyle(t);
     /* 精简版（2026-12-22 实测1258字重复注入稀释后收紧）：每条只说一遍，模型才吃得下 */
-    var parts = ['【打戏导演】开场0.5秒交代谁打谁/距离/武器，不站桩'];
+    var parts = ['【打戏导演】开场0.5秒钩子：眼部或武器特写起手，或交代谁打谁/距离/武器，不站桩'];
     if (style) parts.push(style.line);
+    if (hasBattleAtmo(t)) parts.push('战场氛围层持续运动：雨幕/火光/烟尘全程不停且方向一致，勾人物轮廓但不遮挡接触点，禁止氛围忽有忽无');
+    if (hasAnchorProp(t)) parts.push('锚点物贯穿：怀中物全程不丢、不换位、不换手，护物手固定另一手持械，跨镜位置与朝向一致');
+    if (hasMount(t)) parts.push('坐骑冲阵：马步与骑手起伏同节奏，缰绳手不松，马蹄落点扬尘，冲势方向跨镜不变，禁止马腿滑行/骑手漂移');
     parts.push('命中中景保接触点入画，特写只给起势，峰值不乱摇');
     parts.push(isUltimate(t)
       ? '特效5层：蓄光→离手穿越→被挡→爆发→改变对手状态（击退/倒地）'
@@ -369,7 +384,10 @@
         splitHint: verbCount > 3 ? '本镜动作动词偏多（一镜一个主动作），建议拆镜' : '',
         fight_style: fightStyle ? fightStyle.name : '',
         ink: isInkStyle(clean),
-        hook: (isCombat && i === 0) ? '开场钩子：0.5秒交代对手/距离/武器，直接进动作不站桩' : '',
+        hook: (isCombat && i === 0) ? '开场钩子：0.5秒眼部或武器特写起手，或交代对手/距离/武器，直接进动作不站桩' : '',
+        atmosphere_rule: (isCombat && hasBattleAtmo(clean)) ? '战场氛围层：雨幕/火光/烟尘持续运动方向一致，不遮挡接触点' : '',
+        anchor_rule: (isCombat && hasAnchorProp(clean)) ? '锚点物贯穿：怀中物不丢不换位不换手，护物手固定' : '',
+        mount_rule: (isCombat && hasMount(clean)) ? '坐骑冲阵：马步与骑手同节奏，缰绳手不松，冲势方向不变' : '',
         camera_rule: isCombat ? '命中用中景保接触点入画，特写只给起势，峰值不乱摇' : '',
         vfx: isCombat ? (ultimate ? '特效5层：蓄光→离手→被挡→爆发→状态改变' : '特效3层：接触闪光+尘屑火花+衣摆甩动') : '',
         crowd_rule: crowd ? '一对多压力接力：不排队送，双威胁同框，人数锁定' : '',
@@ -380,9 +398,12 @@
           '。轴线：主角在画面左侧面朝右' + (isCombat ? '、对手在右侧面朝左' : '') +
           '，运动方向左→右跨镜不变。' +
           (isCombat ? (fightStyle ? '流派：' + fightStyle.name + '。' : '') +
-            (i === 0 ? '开场0.5秒交代对手距离武器。' : '') +
+            (i === 0 ? '开场0.5秒眼部/武器特写或交代对手距离武器。' : '') +
             '命中中景保接触点，特效' + (ultimate ? '5层大招因果' : '3层') + '。' +
             (crowd ? '一对多压力接力不排队送。' : '') +
+            (hasBattleAtmo(clean) ? '战场氛围层持续运动。' : '') +
+            (hasAnchorProp(clean) ? '锚点物贯穿不丢不换手。' : '') +
+            (hasMount(clean) ? '坐骑冲阵马步骑手同节奏。' : '') +
             '场景DNA与破坏状态跨镜不变，尾帧状态交接下一镜。' : '') +
           (isInkStyle(clean) ? '水墨叙事快剪：意象转场、朱红贯穿、音乐节拍切镜，一镜一个动作结束在完成态。' : '')
       });
@@ -1327,7 +1348,10 @@
     { group: '连贯性', name: '状态交接单（位置/朝向/持手/伤势/破坏）', canvas: '拆镜交接行+验收清单项，尾帧接力传递', status: '已进画布' },
     { group: '模型对齐', name: 'H3/Seedance/Muse 首尾帧与参考图/视频/音频上限', canvas: 'MODEL_CAPS 能力表拦截/降级确认，任务包标注', status: '已进画布' },
     { group: '打戏', name: '流派打法（仙侠/刀剑/长兵器/远程/机甲/拳脚）', canvas: '流派库自动识别，打斗镜注入打法行', status: '已进画布·待真出片验证' },
-    { group: '打戏', name: '开场钩子（0.5秒交代对手/距离/武器）', canvas: '拆镜首镜钩子行+打戏注入', status: '已进画布' },
+    { group: '打戏', name: '开场钩子（0.5秒眼部/武器特写或交代对手/距离/武器）', canvas: '拆镜首镜钩子行+打戏注入', status: '已进画布' },
+    { group: '打戏', name: '战场氛围层（雨/火/烟尘持续环境运动）', canvas: '关键词命中才注入打戏行+拆镜氛围行（赵子龙参考片补）', status: '已进画布·待真出片验证' },
+    { group: '打戏', name: '锚点物贯穿（怀中物/武器不丢不换手）', canvas: '关键词命中才注入，护物手固定另一手持械（赵子龙参考片补）', status: '已进画布·待真出片验证' },
+    { group: '打戏', name: '坐骑冲阵（马步与骑手同节奏）', canvas: '关键词命中才注入，缰绳手不松冲势不变（赵子龙参考片补）', status: '已进画布·待真出片验证' },
     { group: '打戏', name: '特效分层（普通3层/重击4层/大招5层因果）', canvas: '打戏注入按强度分层，打回分类「特效」', status: '已进画布·待真出片验证' },
     { group: '打戏', name: '一对多压力接力（不排队送）', canvas: '打戏注入双威胁同框+人数锁定，打回分类「一对多」', status: '已进画布·待真出片验证' },
     { group: '打戏', name: '场景DNA不穿帮（破坏只增不减）', canvas: '打戏注入+验收清单项', status: '已进画布' },
@@ -1355,6 +1379,7 @@
     suggestPace: suggestPace, combatScore: combatScore, emptyWordHits: emptyWordHits,
     FIGHT_STYLES: FIGHT_STYLES, detectFightStyle: detectFightStyle,
     isCrowdFight: isCrowdFight, isUltimate: isUltimate, fightInjectLine: fightInjectLine,
+    hasBattleAtmo: hasBattleAtmo, hasAnchorProp: hasAnchorProp, hasMount: hasMount,
     INK_FRAG: INK_FRAG, isInkStyle: isInkStyle, inkInjectLine: inkInjectLine,
     estimateShotDuration: estimateShotDuration, planShots: planShots,
     containerMagic: containerMagic

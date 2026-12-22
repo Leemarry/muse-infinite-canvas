@@ -310,6 +310,27 @@ test('打戏全家桶补齐：流派/钩子/特效分层/压力接力/场景DNA/
   assert.ok(!VS.convertPrompt({ gen: gd, effective: vd.effective }).text.includes('打戏导演'));
 });
 
+test('赵子龙参考片补缺：氛围层/锚点物/眼部钩子/坐骑冲阵，条件注入不加长普通打戏', () => {
+  const g = gen('seedance-2.0', { pace: 'combat' });
+  g.promptSrc.scene = '雨夜火海长坂坡，赵子龙怀抱红襁褓阿斗，骑白马持长枪冲阵，一对多横扫敌兵';
+  const v = VS.validateGen({ gen: g, slots: VS.deriveSlots([inp('首帧','a')]) });
+  const c = VS.convertPrompt({ gen: g, effective: v.effective });
+  assert.match(c.text, /眼部或武器特写/);
+  assert.match(c.text, /战场氛围层持续运动/);
+  assert.match(c.text, /锚点物贯穿：怀中物全程不丢、不换位、不换手/);
+  assert.match(c.text, /坐骑冲阵：马步与骑手起伏同节奏/);
+  const shots = VS.planShots(g.promptSrc.scene, { count: 3, pace: 'combat', track: 'story' });
+  assert.match(shots[0].hook, /眼部或武器特写/);
+  assert.ok(shots[0].atmosphere_rule && shots[0].anchor_rule && shots[0].mount_rule);
+  assert.match(shots[0].desc, /锚点物贯穿/);
+  // 普通打戏无关键词不注入三条，避免提示词稀释
+  const g2 = gen('seedance-2.0', { pace: 'combat' });
+  g2.promptSrc.scene = '主角挥剑格挡，横扫震退对手';
+  const v2 = VS.validateGen({ gen: g2, slots: VS.deriveSlots([inp('首帧','a')]) });
+  const t2 = VS.convertPrompt({ gen: g2, effective: v2.effective }).text;
+  assert.ok(!t2.includes('战场氛围层') && !t2.includes('锚点物贯穿') && !t2.includes('坐骑冲阵'));
+});
+
 test('水墨叙事快剪（梁祝式）：一生压缩意象蒙太奇，与武打快切分开，默认不强制', () => {
   const g = gen('seedance-2.0', { pace: 'normal' });
   g.promptSrc.scene = '红盖头下新娘静坐，烛光摇曳';
