@@ -98,7 +98,7 @@
   ];
 
   /* ================= 内联 SVG 图标 ================= */
-  function svg(d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; }
+  function svg(d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; }
   var ICONS = {
     infinity:    svg('<path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"/>'),
     sidebar:     svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>'),
@@ -134,6 +134,11 @@
     loader:      svg('<path d="M12 3a9 9 0 1 0 9 9"/>'),
     download:    svg('<path d="M12 4v11M6.5 10.5L12 16l5.5-5.5"/><path d="M4 20h16"/>'),
     star:        svg('<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"/>'),
+    pencil:      svg('<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>'),
+    eye:         svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>'),
+    check:       svg('<path d="M4 12.5l5 5L20 6.5"/>'),
+    scissors:    svg('<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 8L20 19M8.5 16L20 5"/>'),
+    package:     svg('<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'),
     leaf:        svg('<path d="M5 19C5 10 12 4 20 4c0 8-5 15-13 15"/><path d="M5 19c3-6 7-9 11-11"/>')
   };
   function icon(n) { return '<span data-icon="' + n + '">' + (ICONS[n] || '') + '</span>'; }
@@ -2778,33 +2783,61 @@
     var bar = $('selectionBar');
     var n = selectedNodeId ? nodeById(selectedNodeId) : null;
     syncGenPanel(n);
-    if (!n && !selectedEdgeId) { bar.hidden = true; return; }
+    if (!n && !selectedEdgeId) { bar.hidden = true; bar.innerHTML = ''; return; }
     bar.hidden = false;
+    function selBtn(id, ic, label, cls) {
+      return '<button type="button" class="sel-act' + (cls ? ' ' + cls : '') + '" id="' + id + '">' +
+        icon(ic) + '<span class="sel-label">' + label + '</span></button>';
+    }
+    function selHead(title) {
+      return '<div class="sel-head"><span class="selection-name">' + esc(title) + '</span>' +
+        '<button type="button" class="sel-close" id="selClose" aria-label="关闭菜单">' + icon('x') + '</button></div>';
+    }
+    function bindClose() {
+      var c = $('selClose');
+      if (c) c.onclick = function () {
+        selectedNodeId = null; selectedEdgeId = null;
+        closeEditPanel(); closeGenPanel(); renderNodes(); renderEdges(); renderSelectionBar();
+      };
+    }
+    function bindDelete(node) {
+      $('selDel').onclick = function () {
+        pushHistory(); var e = ep();
+        e.nodes = e.nodes.filter(function (x) { return x.id !== node.id; });
+        e.edges = e.edges.filter(function (x) { return x.from !== node.id && x.to !== node.id; });
+        selectedNodeId = null; closeEditPanel(); closeGenPanel();
+        renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save();
+      };
+    }
     if (selectedEdgeId && !n) {
-      bar.innerHTML = '<span class="selection-name">已选连线</span><button class="danger" id="selDelEdge">删除连线</button>';
+      bar.innerHTML = selHead('已选连线') + '<div class="sel-grid">' +
+        selBtn('selDelEdge', 'trash', '删除连线', 'danger') + '</div>';
+      bindClose();
       $('selDelEdge').onclick = function () { pushHistory(); ep().edges = ep().edges.filter(function (e) { return e.id !== selectedEdgeId; }); selectedEdgeId = null; renderEdges(); renderSelectionBar(); save(); };
       return;
     }
     if (n.type === 'video') {
-      bar.innerHTML =
-        '<button id="vaSave">保存到素材库</button>' +
-        '<button id="vaFirst">提首帧</button>' +
-        '<button id="vaLast">提尾帧</button>' +
-        '<button id="vaAudio">提取音轨</button>' +
-        '<button id="vaSplit">分离音视频</button>' +
-        '<button id="vaTrim">截取片段</button>' +
-        '<button class="primary" id="vaUp">超分 HD</button>' +
-        '<button id="vaRepl">替换视频</button>' +
-        '<button class="primary" id="vaNext">尾帧接下一镜</button>' +
-        '<button id="vaDown">下载成品</button>' +
-        '<button id="vaBreak">拆解</button>' +
-        '<button id="vaPass">通过</button>' +
-        '<button id="vaReject">打回</button>' +
-        '<button id="vaPkg">导出任务包</button>' +
-        '<button id="vaRes">导入回包</button>' +
-        '<button id="vaAll">全部功能</button>' +
-        '<button id="selEdit">编辑</button>' +
-        '<button class="danger" id="selDel">删</button>';
+      bar.innerHTML = selHead(n.title) + '<div class="sel-grid">' +
+        selBtn('selEdit', 'pencil', '编辑') +
+        selBtn('vaNext', 'film', '接下一镜', 'primary') +
+        selBtn('vaPass', 'check', '通过') +
+        selBtn('vaReject', 'x', '打回') +
+        selBtn('vaSave', 'folder', '存素材') +
+        selBtn('vaFirst', 'camera', '提首帧') +
+        selBtn('vaLast', 'camera', '提尾帧') +
+        selBtn('vaDown', 'download', '下载') +
+        selBtn('vaPkg', 'package', '任务包') +
+        selBtn('vaRes', 'upload', '导入回包') +
+        selBtn('vaAudio', 'audio', '提音轨') +
+        selBtn('vaSplit', 'scissors', '分离') +
+        selBtn('vaTrim', 'scissors', '截取') +
+        selBtn('vaUp', 'sparkles', '超分') +
+        selBtn('vaRepl', 'upload', '替换') +
+        selBtn('vaBreak', 'list', '拆解') +
+        selBtn('vaAll', 'more', '全部') +
+        selBtn('selDel', 'trash', '删除', 'danger') +
+        '</div>';
+      bindClose();
       $('vaSave').onclick = function () {
         proj().assets.unshift({ id: uid('a'), kind: 'video', isTail: false, name: n.title, from: ep().name, epName: ep().name, ph: 'ph-vid', value: (n.output && n.output.value) || n.outputVideo || null, createdAt: Date.now() });
         renderWorkspace(); save(); toast('已保存到项目共享素材库');
@@ -2825,20 +2858,38 @@
       $('vaRes').onclick = function () { $('resultsFileInput').click(); };
       $('vaAll').onclick = function () { openFeatureMenu(); };
       $('selEdit').onclick = function () { openEditPanel(n.id); };
-      $('selDel').onclick = function () { pushHistory(); var e = ep(); e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; }); e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; }); selectedNodeId = null; closeEditPanel(); renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save(); };
+      bindDelete(n);
       return;
     }
-    bar.innerHTML = '<span class="selection-name">' + esc(n.title) + '</span>' +
-      '<button class="primary" id="selEdit">' + (n.type === 'director' ? '打开导演台' : '编辑') + '</button>' +
-      (n.type !== 'director' ? '<button id="selDown">下载成品</button>' : '') +
-      '<button id="selAll">全部功能</button>' +
-      '<button id="selDup">复制</button>' +
-      '<button class="danger" id="selDel">删除</button>';
+    bar.innerHTML = selHead(n.title) + '<div class="sel-grid">' +
+      (n.type === 'director'
+        ? selBtn('selEdit', 'cube', '打开导演台', 'primary') + selBtn('selPreview', 'eye', '小窗预览')
+        : n.type === 'compose'
+          ? selBtn('selCompose', 'film', '选段合成', 'primary') + selBtn('selEdit', 'pencil', '编辑')
+          : selBtn('selEdit', 'pencil', '编辑', 'primary') + selBtn('selPreview', 'eye', '预览')) +
+      (n.type !== 'director' ? selBtn('selDown', 'download', '下载') : '') +
+      selBtn('selSave', 'folder', '存素材') +
+      selBtn('selDup', 'copy', '复制') +
+      selBtn('selAll', 'more', '全部') +
+      selBtn('selDel', 'trash', '删除', 'danger') +
+      '</div>';
+    bindClose();
     $('selEdit').onclick = function () { if (n.type === 'director') openDirectorForNode(n); else openEditPanel(n.id); };
+    if ($('selPreview')) $('selPreview').onclick = function () {
+      if (n.type === 'director') openDirectorForNode(n); else openEditPanel(n.id);
+    };
+    if ($('selCompose')) $('selCompose').onclick = function () { runNode(n.id); };
     if ($('selDown')) $('selDown').onclick = function () { downloadNodeOutput(n); };
+    $('selSave').onclick = function () {
+      var kind = n.type === 'image' || n.type === 'upload' ? 'image' : (n.type === 'audio' ? 'audio' : 'video');
+      proj().assets.unshift({ id: uid('a'), kind: kind, isTail: false, name: n.title, from: ep().name, epName: ep().name,
+        ph: kind === 'image' ? 'ph-img' : 'ph-vid',
+        value: (n.output && n.output.value) || n.outputImage || n.outputVideo || null, createdAt: Date.now() });
+      renderWorkspace(); save(); toast('已保存到项目共享素材库');
+    };
     $('selAll').onclick = function () { openFeatureMenu(); };
     $('selDup').onclick = function () { duplicateNode(n); };
-    $('selDel').onclick = function () { pushHistory(); var e = ep(); e.nodes = e.nodes.filter(function (x) { return x.id !== n.id; }); e.edges = e.edges.filter(function (x) { return x.from !== n.id && x.to !== n.id; }); selectedNodeId = null; closeEditPanel(); renderNodes(); renderEdges(); drawMinimap(); renderSelectionBar(); renderSidebar(); save(); };
+    bindDelete(n);
   }
 
   /* 节点编辑浮层 / 移动端抽屉 (W07 / M07) */
