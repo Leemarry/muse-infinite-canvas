@@ -1284,10 +1284,12 @@
     vp.style.backgroundSize = g + 'px ' + g + 'px';
     vp.style.backgroundPosition = (view.x % g) + 'px ' + (view.y % g) + 'px';
     document.documentElement.style.setProperty('--port-scale', String(clamp(1 / view.scale, 1, 2.4)));
+    document.documentElement.style.setProperty('--title-scale', String(clamp(0.85 / view.scale, 1, 3.2))); /* 占位/紧凑档标题反缩放，缩小时仍可读 */
     var pct = Math.round(view.scale * 100) + '%';
     if ($('zoomLabel')) $('zoomLabel').textContent = pct;
     if (typeof positionGenPanel === 'function') positionGenPanel();
     if (typeof updateReturnNodeBtn === 'function') updateReturnNodeBtn();
+    scheduleViewportRender();
   }
   /* 性能：拖动/缩放/连线/小地图全部 rAF 合并，避免 pointermove 风暴 */
   var transformRaf = 0, edgesRaf = 0, minimapRaf = 0, minimapLast = 0, pendingTempEdge = null;
@@ -1304,6 +1306,59 @@
     pendingTempEdge = temp || null;
     if (!edgesRaf) edgesRaf = requestAnimationFrame(function () { edgesRaf = 0; renderEdges(pendingTempEdge); pendingTempEdge = null; });
   }
+  /* ===== 性能第一批（2026-12-23）：LOD 三档 + 视口剔除 + 连线简化 =====
+     mini(<0.35) 占位卡：标题/状态/缩略图或类型色块，不建提示词/按钮/引用/video；
+     compact(0.35–0.7) 紧凑卡：媒体+标题+一行提示词，无引用条/底部按钮；
+     full(>=0.7) 现有完整卡。选中/生成面板/编辑中的节点始终 full 且不剔除。 */
+  var LOD_MINI_MAX = 0.35, LOD_COMPACT_MAX = 0.7;
+  function lodTier() { return view.scale < LOD_MINI_MAX ? 'mini' : (view.scale < LOD_COMPACT_MAX ? 'compact' : 'full'); }
+  function nodeLod(n, tier) {
+    if (n.id === selectedNodeId || n.id === editingNodeId || (typeof genNodeId !== 'undefined' && n.id === genNodeId)) return 'full';
+    return tier || lodTier();
+  }
+  /* 可见世界矩形：屏幕内 + 一屏缓冲（拖动时提前建好，避免边缘闪烁） */
+  function visibleWorldRect() {
+    var r = vp.getBoundingClientRect();
+    if (r.width < 20 || r.height < 20 || state.viewMode !== 'canvas') return null;
+    var mx = r.width / view.scale, my = r.height / view.scale;
+    var x0 = -view.x / view.scale, y0 = -view.y / view.scale;
+    return { x0: x0 - mx, y0: y0 - my, x1: x0 + mx * 2, y1: y0 + my * 2 };
+  }
+  function nodeInRect(n, rect) {
+    if (!rect) return true;
+    return n.x + n.w > rect.x0 && n.x < rect.x1 && n.y + n.h > rect.y0 && n.y - 28 < rect.y1;
+  }
+  function edgeInRect(a, b, rect) {
+    if (!rect) return true;
+    var x0 = Math.min(a.x, b.x + b.w), x1 = Math.max(a.x + a.w, b.x);
+    var y0 = Math.min(a.y, b.y), y1 = Math.max(a.y + a.h, b.y + b.h);
+    return x1 > rect.x0 && x0 < rect.x1 && y1 > rect.y0 && y0 < rect.y1;
+  }
+  function edgeRelated(e) { return !!selectedNodeId && (e.from === selectedNodeId || e.to === selectedNodeId); }
+  /* 可见集签名：拖动/缩放时只有档位或可见节点/边集合变化才重渲染，禁止每帧全量重建 */
+  var lastViewportKey = '', viewportRaf = 0;
+  function viewportRenderKey() {
+    var rect = visibleWorldRect(), tier = lodTier();
+    var nids = [], eids = [], byId = {};
+    ep().nodes.forEach(function (n) {
+      byId[n.id] = n;
+      if (nodeInRect(n, rect) || n.id === selectedNodeId || n.id === editingNodeId || (typeof genNodeId !== 'undefined' && n.id === genNodeId)) nids.push(n.id + ':' + nodeLod(n, tier));
+    });
+    ep().edges.forEach(function (e) {
+      var a = byId[e.from], b = byId[e.to];
+      if (a && b && (edgeInRect(a, b, rect) || e.id === selectedEdgeId || edgeRelated(e))) eids.push(e.id);
+    });
+    return tier + '|' + (selectedNodeId || '') + '|' + (selectedEdgeId || '') + '|' + nids.join(',') + '|' + eids.join(',');
+  }
+  function scheduleViewportRender() {
+    if (state.viewMode !== 'canvas') return;
+    if (typeof drag !== 'undefined' && drag && (drag.kind === 'node' || drag.kind === 'port')) return; // 拖节点/连线中不重建，松手后补
+    if (viewportRenderKey() === lastViewportKey) return;
+    if (!viewportRaf) viewportRaf = requestAnimationFrame(function () {
+      viewportRaf = 0;
+      if (viewportRenderKey() !== lastViewportKey) { renderNodes(); renderEdges(); }
+    });
+  }
   /* 选中局部更新：只切换 class 与 +手柄，不全量重建节点 DOM */
   function refreshPlusHandles(el, n) {
     el.querySelectorAll('.plus-handle').forEach(function (x) { x.remove(); });
@@ -1314,6 +1369,13 @@
     }
   }
   function updateSelectionDom() {
+    var tier0 = lodTier(), mismatch = false;
+    nodesLayer.querySelectorAll('.node').forEach(function (el) {
+      var nn = nodeById(el.getAttribute('data-node-id'));
+      if (nn && el.getAttribute('data-lod') !== nodeLod(nn, tier0)) mismatch = true;
+    });
+    if (selectedNodeId && !nodesLayer.querySelector('[data-node-id="' + selectedNodeId + '"]')) mismatch = true;
+    if (mismatch) { renderNodes(); renderEdges(); return; }
     nodesLayer.querySelectorAll('.node').forEach(function (el) {
       var id = el.getAttribute('data-node-id');
       var on = id === selectedNodeId;
@@ -1354,7 +1416,7 @@
     view.scale = clamp(Math.min(sx, sy), 0.08, 1.12); // 大项目（36节点《梁祝》）需缩到35%以下才能全景装下
     view.x = r.width / 2 - ((minX + maxX) / 2) * view.scale;
     view.y = r.height / 2 - ((minY + maxY) / 2) * view.scale - 12;
-    applyTransform(); drawMinimap();
+    applyTransform(); renderNodes(); renderEdges(); drawMinimap();
   }
   function zoomAt(factor, cx, cy) {
     var r = vp.getBoundingClientRect();
@@ -1377,11 +1439,18 @@
     var nodes = ep().nodes;
     $('emptyHint').hidden = nodes.length > 0;
     nodesLayer.innerHTML = '';
+    var tier = lodTier(), rect = visibleWorldRect();
     nodes.forEach(function (n) {
+      var lod = nodeLod(n, tier);
+      /* 视口剔除：屏幕外（含一屏缓冲外）不建 DOM；选中/编辑/生成面板节点不剔除 */
+      if (!nodeInRect(n, rect) && lod !== 'full') return;
+      if (!nodeInRect(n, rect) && n.id !== selectedNodeId && n.id !== editingNodeId &&
+          !(typeof genNodeId !== 'undefined' && n.id === genNodeId)) return;
       var sp = NODE_TYPES[n.type] || NODE_TYPES.text;
       var el = document.createElement('div');
-      el.className = 'node type-' + n.type + (n.id === selectedNodeId ? ' selected' : '');
+      el.className = 'node type-' + n.type + ' lod-' + lod + (n.id === selectedNodeId ? ' selected' : '');
       el.setAttribute('data-node-id', n.id);
+      el.setAttribute('data-lod', lod);
       el.style.cssText = 'left:' + n.x + 'px;top:' + n.y + 'px;width:' + n.w + 'px;height:' + n.h + 'px';
 
       var effSt = effectiveStatus(n);
@@ -1394,9 +1463,9 @@
       var modelLabel = (MODEL_HINTS.filter(function (m) { return m.id === n.executor; })[0] || {}).label || 'Muse 默认';
       var isGem = n.executor === 'gemini-web';
 
-      var incomingRefs = ep().edges.filter(function (e) { return e.to === n.id; });
+      var incomingRefs = lod === 'full' ? ep().edges.filter(function (e) { return e.to === n.id; }) : [];
       var videoMetaHtml = '';
-      if (n.type === 'video' && VS) {
+      if (lod === 'full' && n.type === 'video' && VS) {
         var vg = genCfg(n);
         var vslots = VS.deriveSlots(incomingRefs.map(function (e) {
           var fn2 = nodeById(e.from);
@@ -1418,7 +1487,23 @@
           }).join('') + (incomingRefs.length > 3 ? '<span class="node-ref">+' + (incomingRefs.length - 3) + '</span>' : '') + '</div>'
         : '';
       var inner = '';
-      if (n.type === 'text' || n.type === 'script') {
+      if (lod !== 'full') {
+        /* 占位/紧凑：只用封面图（outputImage/图片输出），绝不建 video/audio 元素 */
+        var thumb = safeMediaSrc(n.outputImage) ||
+          (n.output && n.output.kind === 'image' ? safeMediaSrc(n.output.value) : '');
+        var lodMedia = thumb
+          ? '<img loading="lazy" decoding="async" src="' + esc(thumb) + '" alt="">'
+          : '<div class="node-lod-block">' + icon(sp.icon) + '<span>' + esc(sp.name) + '</span></div>';
+        if (lod === 'mini') {
+          inner = '<div class="node-media node-lod-media">' + lodMedia + '</div>';
+        } else if (n.type === 'text' || n.type === 'script' || n.type === 'audio') {
+          inner = '<div class="node-prompt-box"><div class="node-prompt" style="-webkit-line-clamp:2">' +
+            esc(n.prompt || sp.name + '节点') + '</div></div>';
+        } else {
+          inner = '<div class="node-media node-lod-media">' + lodMedia + '</div>' +
+            (n.prompt ? '<div class="node-prompt" style="-webkit-line-clamp:1">' + esc(n.prompt) + '</div>' : '');
+        }
+      } else if (n.type === 'text' || n.type === 'script') {
         inner = '<div class="node-prompt-box"><strong>' + esc(n.title.split('·')[1] || n.title) + '</strong><div class="node-prompt">' + esc((n.output && n.output.value) || n.prompt || '双击写提示词/剧情') + '</div></div>';
       } else if (n.type === 'director') {
         var dc = n.config && n.config.director;
@@ -1459,7 +1544,8 @@
       }
 
       var foot = '';
-      if (n.type === 'director') {
+      if (lod !== 'full') { foot = ''; }
+      else if (n.type === 'director') {
         foot = '<span class="executor-pill">双端口输出</span><button class="director-open-btn" data-act="director">打开导演台</button>';
       } else {
         foot = '<span class="executor-pill' + (isGem ? ' gem' : '') + '">' + esc(n.type === 'compose' ? '浏览器合成/任务单' : modelLabel) + '</span>' +
@@ -1475,35 +1561,48 @@
                  '<button type="button" class="plus-handle plus-right" data-plus="right" title="引用该节点生成下游" aria-label="引用生成下游">' + icon('plus') + '</button>';
       }
       if (n.type === 'director') {
-        ports += '<span class="port port-out-image" data-port="out-image" title="输出构图图"></span><span class="port-label port-label-image">构图</span>' +
-                 '<span class="port port-out-video" data-port="out-video" title="输出参考视频"></span><span class="port-label port-label-video">视频</span>';
+        ports += '<span class="port port-out-image" data-port="out-image" title="输出构图图"></span>' +
+                 (lod === 'full' ? '<span class="port-label port-label-image">构图</span>' : '') +
+                 '<span class="port port-out-video" data-port="out-video" title="输出参考视频"></span>' +
+                 (lod === 'full' ? '<span class="port-label port-label-video">视频</span>' : '');
       } else {
         ports += '<span class="port port-out" data-port="out" title="输出端口"></span>';
       }
 
       el.innerHTML =
         '<div class="node-title-out"><span class="node-title-ico">' + icon(sp.icon) + '</span><span class="node-title-text">' + esc(n.title) + '</span><span class="node-badge ' + badgeCls + '">' + esc(badgeTxt) + '</span></div>' +
-        '<div class="node-card"><div class="node-body">' + inner + refsHtml + '</div><div class="node-foot">' + foot + '</div></div>' +
+        '<div class="node-card"><div class="node-body">' + inner + refsHtml + '</div>' +
+        (foot ? '<div class="node-foot">' + foot + '</div>' : '') + '</div>' +
         ports;
       nodesLayer.appendChild(el);
     });
     hydrateIcons(nodesLayer);
+    lastViewportKey = viewportRenderKey();
   }
 
   function renderEdges(temp) {
     edgesSvg.innerHTML = '';
+    var tier = lodTier(), rect = visibleWorldRect();
     ep().edges.forEach(function (e) {
       var a = nodeById(e.from), b = nodeById(e.to);
       if (!a || !b) return;
+      var related = edgeRelated(e), isSel = e.id === selectedEdgeId;
+      /* 边视口剔除：包围盒不交可见区不建；选中边/选中节点上下游始终渲染 */
+      if (!edgeInRect(a, b, rect) && !isSel && !related) return;
       var p1 = portPos(a, e.fromPort), p2 = portPos(b, e.toPort);
       var dx = Math.max(54, Math.abs(p2.x - p1.x) * 0.48);
       var d = 'M' + p1.x + ',' + p1.y + ' C' + (p1.x + dx) + ',' + p1.y + ' ' + (p2.x - dx) + ',' + p2.y + ' ' + p2.x + ',' + p2.y;
       var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.setAttribute('d', d);
-      path.setAttribute('class', 'edge-path ' + (e.style || '') + (e.id === selectedEdgeId ? ' selected' : ''));
+      path.setAttribute('class', 'edge-path ' + (e.style || '') + (isSel ? ' selected' : '') +
+        (tier === 'mini' ? ' edge-mini' : '') +
+        (selectedNodeId ? (related ? ' edge-related' : ' edge-dim') : ''));
+      edgesSvg.appendChild(path);
+      /* 全景档不建 hit/label（选中边保留，仍可看 role）；中高缩放保持原交互 */
+      if (tier === 'mini' && !isSel) return;
       var hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       hit.setAttribute('d', d); hit.setAttribute('class', 'edge-hit'); hit.setAttribute('data-edge-id', e.id);
-      edgesSvg.appendChild(path); edgesSvg.appendChild(hit);
+      edgesSvg.appendChild(hit);
       if (e.role) {
         var tx = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         tx.setAttribute('x', (p1.x + p2.x) / 2); tx.setAttribute('y', (p1.y + p2.y) / 2 - 6);
@@ -4000,7 +4099,7 @@
     } else if (drag && drag.kind === 'node' && drag.moved) {
       var dom2 = nodesLayer.querySelector('[data-node-id="' + drag.node.id + '"]');
       if (dom2) { dom2.style.transform = ''; dom2.style.left = drag.node.x + 'px'; dom2.style.top = drag.node.y + 'px'; }
-      renderEdges(); drawMinimap(); save();
+      renderEdges(); drawMinimap(); save(); scheduleViewportRender();
     } else if (drag && drag.kind === 'pan' && !drag.moved) {
       selectedNodeId = null; selectedEdgeId = null; closeEditPanel(); closeGenPanel(); $('moreMenu').hidden = true;
       updateSelectionDom(); renderSelectionBar();
@@ -4492,7 +4591,8 @@
     effectiveStatus: effectiveStatus, genCfg: genCfg, passNode: passNode, rejectNode: rejectNode,
     exportTaskPackage: exportTaskPackage, importResultsPackage: importResultsPackage,
     splitNodeByDuration: splitNodeByDuration, refreshTailForNode: refreshTailForNode,
-    tailToNextShot: tailToNextShot, renderNodes: renderNodes,
+    tailToNextShot: tailToNextShot, renderNodes: renderNodes, renderEdges: renderEdges,
+    view: function () { return view; }, lodTier: lodTier, fitAll: fitAll, applyTransform: applyTransform,
     select: function (id) { selectedNodeId = id; renderNodes(); renderSelectionBar(); },
     saveNow: function () { persistState(); },
     persistState: persistState, hydrateMediaIn: hydrateMediaIn,

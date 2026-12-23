@@ -821,7 +821,7 @@ button:active,.dock-btn:active,.gen-card:active,.gen-tool:active,.plus-menu-item
 .node:active .node-card{outline:2px solid var(--brand-border)}
 .canvas-viewport{touch-action:none;overscroll-behavior:none}
 .world{will-change:transform}
-.node{will-change:transform}
+.node.selected{will-change:transform}/* 性能：不再给每个节点建合成层 */
 .gen-panel,.edit-panel,.left-panel,.assistant-panel{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 @media (max-width:768px){
   .icon-btn,.zoom-label{min-width:44px;height:44px}
@@ -1378,3 +1378,16 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
   .gen-panel{max-height:62dvh}
   .selection-bar{max-height:44dvh}
 }
+
+/* ===== 性能第一批 LOD（2026-12-23）：占位/紧凑卡 + 连线简化 ===== */
+.node.lod-mini .node-card,.node.lod-compact .node-card{box-shadow:none}
+.node.lod-mini .node-body{padding:6px}
+.node-lod-media{min-height:0}
+.node-lod-block{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:var(--tc-soft);color:var(--tc);font-size:13px;font-weight:700}
+.node-lod-block svg{width:26px;height:26px}
+.edge-path.edge-mini{stroke-width:1.4}
+.edge-path.edge-dim{opacity:.16}
+.edge-path.edge-related{stroke:var(--brand);stroke-width:3.2;opacity:1}
+
+.node.lod-mini .port{display:none}
+.node.lod-mini .node-title-out,.node.lod-compact .node-title-out{transform:scale(var(--title-scale,1));transform-origin:left bottom;width:calc((100% - 4px) / var(--title-scale,1))}
